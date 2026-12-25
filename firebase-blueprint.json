@@ -1,0 +1,644 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile, preferences, atomic case counter, and irreversible deletion lifecycle state.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID matching the document ID (immutable).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email matching Firebase Auth token email (immutable).",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "accountStatus": {
+          "type": "string",
+          "description": "Account lifecycle state ('active' -> irreversible 'pending_deletion' during personal data purge).",
+          "enum": ["active", "pending_deletion"]
+        },
+        "activeCaseCount": {
+          "type": "integer",
+          "description": "Atomically maintained count of active case documents (0..1000). Must reach 0 before /users/{uid} can be deleted."
+        },
+        "lastCaseMutationId": {
+          "type": "string",
+          "description": "Case document ID paired with the most recent atomic activeCaseCount increment or decrement.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deletionRequestedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set when accountStatus transitions irreversibly to 'pending_deletion'."
+        },
+        "language": {
+          "type": "string",
+          "description": "Preferred UI and voice language.",
+          "enum": ["en", "ta", "hi"]
+        },
+        "appearance": {
+          "type": "string",
+          "description": "UI theme preference.",
+          "enum": ["light", "dark", "system"]
+        },
+        "accessibility": {
+          "type": "object",
+          "description": "Accessibility flags: reducedMotion, highContrast, largeText (all booleans)."
+        },
+        "privacy": {
+          "type": "object",
+          "description": "Privacy controls: autoMaskPII, keepVoiceTranscripts (all booleans)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "accountStatus",
+        "activeCaseCount",
+        "language",
+        "appearance",
+        "accessibility",
+        "privacy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GrievanceCase": {
+      "title": "GrievanceCase",
+      "description": "User-owned consumer grievance dispute record using integer paise, structured deadline timestamps, and strict lifecycle stages.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Immutable Firebase Auth UID of the case owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referenceCode": {
+          "type": "string",
+          "description": "Immutable human-readable case reference code.",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^RS-[0-9]{4}-[0-9]{4,8}$"
+        },
+        "merchant": {
+          "type": "string",
+          "description": "Merchant, bank, airline, or service provider name.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "description": "Dispute category.",
+          "enum": [
+            "Failed Payment",
+            "Delayed Refund",
+            "Incorrect Billing",
+            "Consumer Dispute"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "description": "Concise case headline.",
+          "minLength": 3,
+          "maxLength": 240
+        },
+        "disputedAmountPaise": {
+          "type": "integer",
+          "description": "Exact disputed amount in integer paise (1 INR = 100 paise; 0 to 1,000,000,000 paise = INR 1,00,00,000 = INR 1 crore) to avoid floating-point rounding."
+        },
+        "currency": {
+          "type": "string",
+          "description": "ISO currency code.",
+          "enum": ["INR"]
+        },
+        "status": {
+          "type": "string",
+          "description": "High-level UI status synchronized with lifecycleStage.",
+          "enum": ["Action Needed", "In Progress", "Escalated", "Resolved"]
+        },
+        "lifecycleStage": {
+          "type": "string",
+          "description": "Strict forward lifecycle stage distinguishing user-reported vs independently confirmed/verified milestones.",
+          "enum": [
+            "draft_prepared",
+            "user_approved",
+            "exported",
+            "submission_reported_by_user",
+            "submission_independently_confirmed",
+            "response_received_user_reported",
+            "response_received_independently_verified",
+            "user_confirmed_resolution",
+            "independently_verified_resolution"
+          ]
+        },
+        "authority": {
+          "type": "string",
+          "description": "Target grievance officer or escalation authority.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "summary": {
+          "type": "string",
+          "description": "Structured summary of the dispute.",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "followUpDueAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Structured timestamp for the next SLA or follow-up reminder."
+        },
+        "deadlineNote": {
+          "type": "string",
+          "description": "Short supplementary context for the deadline timestamp.",
+          "maxLength": 200
+        },
+        "latestComplaintVersion": {
+          "type": "integer",
+          "description": "Highest complaint draft version atomically allocated under this case (0..100)."
+        },
+        "latestApprovedVersion": {
+          "type": "integer",
+          "description": "Highest complaint version backed by an immutable approval record (0..100)."
+        },
+        "latestApprovalId": {
+          "type": "string",
+          "description": "Deterministic document ID ('v1'..'v100') of the most recent immutable approval record under approvals/.",
+          "pattern": "^v([1-9][0-9]?|100)$"
+        },
+        "submissionReportedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user reported external submission (not independent proof)."
+        },
+        "submissionChannelNote": {
+          "type": "string",
+          "description": "Optional user-reported channel or ticket reference.",
+          "maxLength": 240
+        },
+        "resolutionSource": {
+          "type": "string",
+          "description": "Distinguishes open cases from user-confirmed vs independently verified resolution.",
+          "enum": ["none", "user_confirmed", "independently_verified"]
+        },
+        "resolvedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when case transitions to Resolved (immutable)."
+        },
+        "resolutionNote": {
+          "type": "string",
+          "description": "Optional user settlement note recorded at closure.",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of case creation (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "referenceCode",
+        "merchant",
+        "category",
+        "title",
+        "disputedAmountPaise",
+        "currency",
+        "status",
+        "lifecycleStage",
+        "authority",
+        "summary",
+        "latestComplaintVersion",
+        "latestApprovedVersion",
+        "resolutionSource",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ComplaintDraft": {
+      "title": "ComplaintDraft",
+      "description": "Versioned complaint, follow-up, or escalation draft with deterministic ID ('v1'..'v100'). Immutable once approved; max 5 owned evidence attachments.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "caseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "version": {
+          "type": "integer",
+          "description": "Monotonically increasing complaint version (1..100) matching deterministic document ID 'v{version}'."
+        },
+        "draftKind": {
+          "type": "string",
+          "description": "Allows new follow-up and escalation drafts without mutating earlier approved complaints.",
+          "enum": ["initial", "follow_up", "escalation"]
+        },
+        "recipient": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 240
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 300
+        },
+        "body": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 12000
+        },
+        "attachmentIds": {
+          "type": "array",
+          "description": "Unique list (max 5) of evidence document IDs verified to exist under the exact same user and case."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "approved", "exported"]
+        },
+        "exportedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user exported the approved draft."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "caseId",
+        "version",
+        "draftKind",
+        "recipient",
+        "subject",
+        "body",
+        "attachmentIds",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ApprovalRecord": {
+      "title": "ApprovalRecord",
+      "description": "Immutable client approval record with deterministic ID ('v1'..'v100') atomically bound to complaint draft, locked evidence items, and parent case. Never treated as independent submission proof.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "caseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "complaintId": {
+          "type": "string",
+          "pattern": "^v([1-9][0-9]?|100)$"
+        },
+        "complaintVersion": {
+          "type": "integer",
+          "description": "Exact version number copied and verified against complaints/v{version}."
+        },
+        "draftKind": {
+          "type": "string",
+          "enum": ["initial", "follow_up", "escalation"]
+        },
+        "recipient": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 240
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 300
+        },
+        "body": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 12000
+        },
+        "attachmentIds": {
+          "type": "array",
+          "description": "Exact unique evidence IDs (max 5) verified to exist in same case and locked against deletion."
+        },
+        "approvalStatement": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 500
+        },
+        "proofScope": {
+          "type": "string",
+          "description": "Explicitly distinguishes client approval from independent submission proof.",
+          "enum": ["user_client_approval"]
+        },
+        "approvedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of user approval (immutable)."
+        }
+      },
+      "required": [
+        "ownerId",
+        "caseId",
+        "complaintId",
+        "complaintVersion",
+        "draftKind",
+        "recipient",
+        "subject",
+        "body",
+        "attachmentIds",
+        "approvalStatement",
+        "proofScope",
+        "approvedAt"
+      ]
+    },
+    "EvidenceItem": {
+      "title": "EvidenceItem",
+      "description": "Metadata-only record for supporting evidence (max 5 MB, no base64, no client-supplied trusted storagePath or verified extraction). One-way locked once referenced in an approved complaint.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "caseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "fileType": {
+          "type": "string",
+          "enum": ["pdf", "image"]
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["application/pdf", "image/jpeg", "image/png", "image/webp"]
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "Exact file size in bytes (1 to 5,242,880 = 5 MB)."
+        },
+        "fileSha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "userNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "processingStatus": {
+          "type": "string",
+          "description": "Client creates must set 'pending'; processed/verified states reserved for trusted server persistence.",
+          "enum": ["pending", "processed"]
+        },
+        "extractionSource": {
+          "type": "string",
+          "description": "Client creates must set 'none'; 'sarvam_server_verified' reserved for trusted server persistence.",
+          "enum": ["none", "sarvam_server_verified"]
+        },
+        "cloudSynced": {
+          "type": "boolean",
+          "description": "Must be false on Spark no-cost tier to disclose original files are not stored in the cloud."
+        },
+        "referencedInApprovedComplaint": {
+          "type": "boolean",
+          "description": "Starts false; transitions one-way to true atomically with an ApprovalRecord to block active-account deletion."
+        },
+        "lockedByApprovalId": {
+          "type": "string",
+          "description": "Deterministic approval ID ('v1'..'v100') that first locked this evidence record.",
+          "pattern": "^v([1-9][0-9]?|100)$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "caseId",
+        "name",
+        "fileType",
+        "mimeType",
+        "sizeBytes",
+        "processingStatus",
+        "extractionSource",
+        "cloudSynced",
+        "referencedInApprovedComplaint",
+        "createdAt"
+      ]
+    },
+    "TimelineEntry": {
+      "title": "TimelineEntry",
+      "description": "Append-only case timeline separating user-reported merchant communications from independently verified responses.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "caseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 180
+        },
+        "actor": {
+          "type": "string",
+          "description": "Clients may only write 'user' or 'user_reported_merchant'. Verified/system actors are blocked for client SDKs.",
+          "enum": [
+            "user",
+            "user_reported_merchant",
+            "independently_verified_merchant",
+            "resolve_system",
+            "authority_verified"
+          ]
+        },
+        "verificationLevel": {
+          "type": "string",
+          "description": "Clients may only write 'user_reported'.",
+          "enum": ["user_reported", "independently_verified"]
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "caseId",
+        "title",
+        "actor",
+        "verificationLevel",
+        "detail",
+        "createdAt"
+      ]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Server-generated case alert or deadline notification. Client creation is denied; verified owner may toggle unread or delete.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "caseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "caseRef": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^RS-[0-9]{4}-[0-9]{4,8}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 180
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["Update", "Deadline", "Action"]
+        },
+        "unread": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "caseId",
+        "caseRef",
+        "title",
+        "detail",
+        "kind",
+        "unread",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile, settings, atomic case counter, and irreversible account deletion state."
+    },
+    "/users/{userId}/cases/{caseId}": {
+      "schema": { "$ref": "#/entities/GrievanceCase" },
+      "description": "Consumer grievance cases owned by verified {userId}."
+    },
+    "/users/{userId}/cases/{caseId}/complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/ComplaintDraft" },
+      "description": "Versioned complaint, follow-up, and escalation drafts with deterministic IDs ('v1'..'v100') under {caseId}."
+    },
+    "/users/{userId}/cases/{caseId}/approvals/{approvalId}": {
+      "schema": { "$ref": "#/entities/ApprovalRecord" },
+      "description": "Immutable user approval records with deterministic IDs ('v1'..'v100') atomically bound to complaints, locked evidence, and case state."
+    },
+    "/users/{userId}/cases/{caseId}/evidence/{evidenceId}": {
+      "schema": { "$ref": "#/entities/EvidenceItem" },
+      "description": "Metadata-only evidence records (5 MB max, non-cloud-synced, one-way locked when approved) under {caseId}."
+    },
+    "/users/{userId}/cases/{caseId}/timeline/{entryId}": {
+      "schema": { "$ref": "#/entities/TimelineEntry" },
+      "description": "Append-only case timeline separating user-reported vs independently verified entries."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Server-emitted notifications for verified {userId}."
+    }
+  }
+}

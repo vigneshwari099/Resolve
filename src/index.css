@@ -1,0 +1,123 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  /* Approved Core Palette */
+  --resolve-midnight: #171226;
+  --resolve-iris: #6850C5;
+  --resolve-iris-hover: #5942B3;
+  --resolve-lavender: #C5B5FF;
+  --resolve-lavender-soft: #ECE7FF;
+  --resolve-aurora-pink: #F0B6DF;
+  --resolve-pearl: #F4F5F9;
+  --resolve-white: #FFFFFF;
+  --resolve-text-primary: #201C36;
+  --resolve-text-secondary: #827992;
+  --resolve-success: #27866A;
+
+  /* Semantic Surface Tokens — Light Mode */
+  --bg-canvas: #F4F5F9;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #ECEAF4;
+  --text-primary: #201C36;
+  --text-secondary: #827992;
+  --border-hairline: rgba(32, 28, 54, 0.08);
+  --shadow-card: 0 4px 24px rgba(23, 18, 38, 0.045);
+
+  /* Typography */
+  --font-sans-en: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans-ta: 'Noto Sans Tamil', 'Plus Jakarta Sans', sans-serif;
+  --font-sans-hi: 'Noto Sans Devanagari', 'Plus Jakarta Sans', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+.dark {
+  --bg-canvas: #171226;
+  --bg-surface: #201936;
+  --bg-subtle: #2A2246;
+  --text-primary: #F4F5F9;
+  --text-secondary: #B4ABC7;
+  --border-hairline: rgba(197, 181, 255, 0.14);
+  --shadow-card: 0 8px 32px rgba(9, 6, 18, 0.45);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans-en);
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html[lang="ta"] {
+    font-family: var(--font-sans-ta);
+    line-height: 1.65;
+  }
+
+  html[lang="hi"] {
+    font-family: var(--font-sans-hi);
+    line-height: 1.65;
+  }
+
+  section[id] {
+    scroll-margin-top: 5rem;
+  }
+
+  html.large-text {
+    font-size: 112.5%;
+  }
+
+  html.high-contrast {
+    --text-secondary: #4E4761;
+    --border-hairline: rgba(32, 28, 54, 0.22);
+  }
+
+  html.dark.high-contrast {
+    --text-secondary: #DDD5F0;
+    --border-hairline: rgba(197, 181, 255, 0.32);
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    min-height: 100dvh;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--resolve-iris);
+    outline-offset: 2px;
+  }
+
+  html.dark *:focus-visible {
+    outline-color: var(--resolve-lavender);
+  }
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

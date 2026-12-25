@@ -1,0 +1,274 @@
+{
+  "runId": "probe_17f261e5",
+  "testedAt": "2026-12-24T15:52:09.373Z",
+  "syntheticOnly": true,
+  "configured": true,
+  "baseUrlHost": "api.sarvam.ai",
+  "overallStatus": "feature_tested",
+  "capabilities": {
+    "tts": {
+      "capability": "tts",
+      "label": "Text-to-Speech (TTS)",
+      "status": "feature_tested",
+      "model": "bulbul:v3",
+      "endpoint": "/text-to-speech",
+      "supportedLanguages": [
+        "en-IN",
+        "ta-IN",
+        "hi-IN"
+      ],
+      "lastTestedAt": "2026-12-24T15:52:14.685Z",
+      "avgLatencyMs": 1358,
+      "usage": {
+        "inputCharacters": 60,
+        "audioBytes": 176914
+      },
+      "errorMessage": null
+    },
+    "stt": {
+      "capability": "stt",
+      "label": "Speech-to-Text (STT)",
+      "status": "feature_tested",
+      "model": "saaras:v3",
+      "endpoint": "/speech-to-text",
+      "supportedLanguages": [
+        "en-IN",
+        "ta-IN",
+        "hi-IN"
+      ],
+      "lastTestedAt": "2026-12-24T15:52:17.189Z",
+      "avgLatencyMs": 834,
+      "usage": {
+        "audioBytes": 176914
+      },
+      "errorMessage": null
+    },
+    "llm": {
+      "capability": "llm",
+      "label": "LLM Reasoning & Classification",
+      "status": "feature_tested",
+      "model": "sarvam-105b",
+      "endpoint": "/v2/chat/completions",
+      "supportedLanguages": [
+        "en-IN",
+        "ta-IN",
+        "hi-IN"
+      ],
+      "lastTestedAt": "2026-12-24T15:52:17.616Z",
+      "avgLatencyMs": 425,
+      "usage": {
+        "promptTokens": 142,
+        "completionTokens": 83,
+        "totalTokens": 225,
+        "inputCharacters": 161
+      },
+      "errorMessage": null
+    },
+    "translate": {
+      "capability": "translate",
+      "label": "Multilingual Translation",
+      "status": "feature_tested",
+      "model": "mayura:v1",
+      "endpoint": "/translate",
+      "supportedLanguages": [
+        "en-IN",
+        "ta-IN",
+        "hi-IN"
+      ],
+      "lastTestedAt": "2026-12-24T15:52:18.521Z",
+      "avgLatencyMs": 903,
+      "usage": {
+        "inputCharacters": 58
+      },
+      "errorMessage": null
+    },
+    "document": {
+      "capability": "document",
+      "label": "Document Intelligence",
+      "status": "feature_tested",
+      "model": "sarvam-vision-v1",
+      "endpoint": "/doc-ai/v1/job/parse",
+      "supportedLanguages": [
+        "en-IN",
+        "ta-IN",
+        "hi-IN"
+      ],
+      "lastTestedAt": "2026-12-24T15:52:20.343Z",
+      "avgLatencyMs": 1821,
+      "usage": {
+        "pagesProcessed": 1
+      },
+      "errorMessage": null
+    }
+  },
+  "probes": [
+    {
+      "id": "tts-en-IN",
+      "capability": "tts",
+      "label": "Text-to-Speech (en-IN)",
+      "locale": "en-IN",
+      "status": "feature_tested",
+      "model": "bulbul:v3",
+      "endpoint": "/text-to-speech",
+      "httpStatus": 200,
+      "latencyMs": 1430,
+      "usage": {
+        "inputCharacters": 60,
+        "audioBytes": 176914
+      },
+      "sanitizedPreview": "Generated 176914 bytes WAV audio",
+      "errorCode": null,
+      "errorMessage": null,
+      "testedAt": "2026-12-24T15:52:11.335Z"
+    },
+    {
+      "id": "tts-ta-IN",
+      "capability": "tts",
+      "label": "Text-to-Speech (ta-IN)",
+      "locale": "ta-IN",
+      "status": "feature_tested",
+      "model": "bulbul:v3",
+      "endpoint": "/text-to-speech",
+      "httpStatus": 200,
+      "latencyMs": 1412,
+      "usage": {
+        "inputCharacters": 63,
+        "audioBytes": 203256
+      },
+      "sanitizedPreview": "Generated 203256 bytes WAV audio",
+      "errorCode": null,
+      "errorMessage": null,
+      "testedAt": "2026-12-24T15:52:13.316Z"
+    },
+    {
+      "id": "tts-hi-IN",
+      "capability": "tts",
+      "label": "Text-to-Speech (hi-IN)",
+      "locale": "hi-IN",
+      "status": "feature_tested",
+      "model": "bulbul:v3",
+      "endpoint": "/text-to-speech",
+      "httpStatus": 200,
+      "latencyMs": 1233,
+      "usage": {
+        "inputCharacters": 62,
+        "audioBytes": 233362
+      },
+      "sanitizedPreview": "Generated 233362 bytes WAV audio",
+      "errorCode": null,
+      "errorMessage": null,
+      "testedAt": "2026-12-24T15:52:14.685Z"
+    },
+    {
+      "id": "stt-en-IN",
+      "capability": "stt",
+      "label": "Speech-to-Text (en-IN)",
+      "locale": "en-IN",
+      "status": "feature_tested",
+      "model": "saaras:v3",
+      "endpoint": "/speech-to-text",
+      "httpStatus": 200,
+      "latencyMs": 674,
+      "usage": {
+        "audioBytes": 176914
+      },
+      "sanitizedPreview": "Transcript (46 chars): \"Synthetic test. My refund of ₹1000 is delayed.\"",
+      "errorCode": null,
+      "errorMessage": null,
+      "testedAt": "2026-12-24T15:52:15.360Z"
+    },
+    {
+      "id": "stt-ta-IN",
+      "capability": "stt",
+      "label": "Speech-to-Text (ta-IN)",
+      "locale": "ta-IN",
+      "status": "feature_tested",
+      "model": "saaras:v3",
+      "endpoint": "/speech-to-text",
+      "httpStatus": 200,
+      "latencyMs": 905,
+      "usage": {
+        "audioBytes": 203256
+      },
+      "sanitizedPreview": "Transcript (63 chars): \"சோதனை செய்தி, எனது ஆயிரம் ரூபாய் பணம் இன்னும் திரும்ப வரவில்லை.\"",
+      "errorCode": null,
+      "errorMessage": null,
+      "testedAt": "2026-12-24T15:52:16.266Z"
+    },
+    {
+      "id": "stt-hi-IN",
+      "capability": "stt",
+      "label": "Speech-to-Text (hi-IN)",
+      "locale": "hi-IN",
+      "status": "feature_tested",
+      "model": "saaras:v3",
+      "endpoint": "/speech-to-text",
+      "httpStatus": 200,
+      "latencyMs": 923,
+      "usage": {
+        "audioBytes": 233362
+      },
+      "sanitizedPreview": "Transcript (63 chars): \"परीक्षण संदेश: मेरा एक हज़ार रुपये का रिफंड अभी तक नहीं आया है।\"",
+      "errorCode": null,
+      "errorMessage": null,
+      "testedAt": "2026-12-24T15:52:17.189Z"
+    },
+    {
+      "id": "llm-classify-en",
+      "capability": "llm",
+      "label": "Structured Grievance Classification (JSON)",
+      "locale": "en-IN",
+      "status": "feature_tested",
+      "model": "sarvam-105b",
+      "endpoint": "/v2/chat/completions",
+      "httpStatus": 200,
+      "latencyMs": 425,
+      "usage": {
+        "promptTokens": 142,
+        "completionTokens": 83,
+        "totalTokens": 225,
+        "inputCharacters": 161
+      },
+      "sanitizedPreview": "category=Delayed Refund, merchant=Synthetic Rail Express, amount=2400, urgency=high",
+      "errorCode": null,
+      "errorMessage": null,
+      "testedAt": "2026-12-24T15:52:17.616Z"
+    },
+    {
+      "id": "translate-en-ta",
+      "capability": "translate",
+      "label": "Translation (en-IN -> ta-IN)",
+      "locale": "en-IN -> ta-IN",
+      "status": "feature_tested",
+      "model": "mayura:v1",
+      "endpoint": "/translate",
+      "httpStatus": 200,
+      "latencyMs": 903,
+      "usage": {
+        "inputCharacters": 58
+      },
+      "sanitizedPreview": "Translated (94 chars): \"ஐந்து வேலை நாட்களுக்குள் எனது நிலுவையுள்ள பணத்தைத் திருப்பிச் செலுத்துமாறு கேட்டுக்கொள்கிற\"",
+      "errorCode": null,
+      "errorMessage": null,
+      "testedAt": "2026-12-24T15:52:18.521Z"
+    },
+    {
+      "id": "document-parse-pdf",
+      "capability": "document",
+      "label": "Document Intelligence (Synthetic PDF Receipt)",
+      "locale": "en-IN",
+      "status": "feature_tested",
+      "model": "sarvam-vision-v1",
+      "endpoint": "/doc-ai/v1/job/parse",
+      "httpStatus": 200,
+      "latencyMs": 1821,
+      "usage": {
+        "pagesProcessed": 1
+      },
+      "sanitizedPreview": "jobState=completed, polls=1, extractedChars=400",
+      "errorCode": null,
+      "errorMessage": null,
+      "testedAt": "2026-12-24T15:52:20.343Z"
+    }
+  ]
+}

@@ -1,0 +1,280 @@
+import React, { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowLeft, ArrowRight, Eye, EyeOff, ShieldCheck } from 'lucide-react';
+import { BrandLogo } from '@/src/components/BrandLogo';
+import { Button } from '@/src/components/ui/button';
+import { Input } from '@/src/components/ui/input';
+import { useApp } from '@/src/context/AppContext';
+import { firebaseAuthService } from '@/src/services/firebaseAuth';
+
+export const SignupPage: React.FC = () => {
+  const navigate = useNavigate();
+  const { enterDemoMode } = useApp();
+
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const handleGoogleSignUp = async () => {
+    setFormError(null);
+    setNotice(null);
+    setGoogleLoading(true);
+    const res = await firebaseAuthService.signInWithGoogle();
+    setGoogleLoading(false);
+
+    if (!res.ok) {
+      setFormError(res.message);
+      return;
+    }
+
+    if (res.requiresEmailVerification) {
+      navigate('/verify-email', { replace: true });
+    } else {
+      navigate('/onboarding', { replace: true });
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    setNotice(null);
+
+    if (!fullName.trim() || !email.trim() || password.length < 8) {
+      setFormError(
+        'Please enter your full name, a valid email, and a password of at least 8 characters.'
+      );
+      return;
+    }
+    if (!acceptedTerms) {
+      setFormError('Please accept the Terms of Service and Privacy Policy to continue.');
+      return;
+    }
+
+    setSubmitting(true);
+    const res = await firebaseAuthService.signUpWithEmail(fullName, email, password);
+    setSubmitting(false);
+
+    if (!res.ok) {
+      setFormError(res.message);
+      return;
+    }
+
+    setNotice(res.message);
+    if (res.requiresEmailVerification) {
+      navigate('/verify-email', { replace: true });
+    } else {
+      navigate('/onboarding', { replace: true });
+    }
+  };
+
+  const handleEnterDemo = () => {
+    enterDemoMode();
+    navigate('/onboarding');
+  };
+
+  return (
+    <div className="min-h-dvh bg-[#F4F5F9] dark:bg-[#171226] flex flex-col px-4 py-4 sm:px-6 sm:py-6">
+      <div className="max-w-[440px] w-full mx-auto">
+        <Link
+          to="/"
+          className="inline-flex items-center gap-1.5 min-h-[40px] text-xs font-medium text-[#6C637E] dark:text-[#B4ABC7] hover:text-[#171226] dark:hover:text-white transition-colors"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Back to home</span>
+        </Link>
+      </div>
+
+      <main className="flex-1 flex flex-col justify-center max-w-[440px] w-full mx-auto py-3 sm:py-5 space-y-5">
+        <div className="flex justify-center">
+          <Link to="/" aria-label="Resolve home" className="inline-flex">
+            <BrandLogo variant="primary" size="md" />
+          </Link>
+        </div>
+
+        <div className="bg-white dark:bg-[#201936] rounded-2xl sm:rounded-3xl p-6 sm:p-7 border border-[#201C36]/8 dark:border-[#C5B5FF]/14 shadow-[0_6px_28px_rgba(23,18,38,0.05)] space-y-5">
+          <div className="space-y-1">
+            <h1 className="text-2xl font-bold tracking-[-0.02em] text-[#171226] dark:text-white">
+              Create your account
+            </h1>
+            <p className="text-sm text-[#5C5470] dark:text-[#B4ABC7]">
+              Organize grievances, prepare drafts, and stay in control of every case.
+            </p>
+          </div>
+
+          <Button
+            type="button"
+            variant="secondary"
+            size="lg"
+            disabled={googleLoading || submitting}
+            onClick={handleGoogleSignUp}
+            className="w-full"
+          >
+            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64Z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3a7.17 7.17 0 0 1-10.67-3.77H1.39v3.09A12 12 0 0 0 12 24Z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.39 14.33a7.2 7.2 0 0 1 0-4.66V6.58H1.39a12 12 0 0 0 0 10.84l4-3.09Z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.39 6.58l4 3.09A7.16 7.16 0 0 1 12 4.75Z"
+              />
+            </svg>
+            <span>{googleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
+          </Button>
+
+          <div className="relative flex items-center justify-center">
+            <div className="w-full border-t border-[#201C36]/10 dark:border-[#C5B5FF]/14" />
+            <span className="px-3 text-xs text-[#6C637E] dark:text-[#B4ABC7] bg-white dark:bg-[#201936] whitespace-nowrap">
+              or sign up with email
+            </span>
+            <div className="w-full border-t border-[#201C36]/10 dark:border-[#C5B5FF]/14" />
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="signup-name"
+                className="block text-[13px] font-medium text-[#201C36] dark:text-[#E5DEF5]"
+              >
+                Full name
+              </label>
+              <Input
+                id="signup-name"
+                type="text"
+                autoComplete="name"
+                placeholder="Ananya Krishnan"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="signup-email"
+                className="block text-[13px] font-medium text-[#201C36] dark:text-[#E5DEF5]"
+              >
+                Email address
+              </label>
+              <Input
+                id="signup-email"
+                type="email"
+                autoComplete="email"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="signup-password"
+                className="block text-[13px] font-medium text-[#201C36] dark:text-[#E5DEF5]"
+              >
+                Password
+              </label>
+              <div className="relative">
+                <Input
+                  id="signup-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  placeholder="Minimum 8 characters"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="pr-12"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-0.5 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#6C637E] hover:text-[#171226] dark:hover:text-white cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <label className="flex items-start gap-3 pt-0.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={acceptedTerms}
+                onChange={(e) => setAcceptedTerms(e.target.checked)}
+                className="mt-1 h-4 w-4 rounded accent-[#6850C5] cursor-pointer shrink-0"
+              />
+              <span className="text-xs leading-relaxed text-[#5C5470] dark:text-[#B4ABC7]">
+                I agree to the Resolve Terms of Service and Privacy Policy, and understand I
+                review every grievance before sharing it.
+              </span>
+            </label>
+
+            {formError && (
+              <p role="alert" className="text-xs font-medium text-[#C43B4B] dark:text-[#FF8A98]">
+                {formError}
+              </p>
+            )}
+
+            {notice && (
+              <div
+                role="status"
+                className="p-3 rounded-xl bg-[#ECE7FF]/70 dark:bg-[#6850C5]/20 text-xs leading-relaxed text-[#201C36] dark:text-[#EAE4FA]"
+              >
+                {notice}
+              </div>
+            )}
+
+            <Button
+              type="submit"
+              size="lg"
+              variant="primary"
+              disabled={submitting || googleLoading}
+              className="w-full"
+            >
+              {submitting ? 'Creating account...' : 'Create Account'}
+            </Button>
+          </form>
+
+          <div className="pt-4 border-t border-[#201C36]/8 dark:border-[#C5B5FF]/12 space-y-3">
+            <p className="text-center text-sm text-[#5C5470] dark:text-[#B4ABC7]">
+              Already have an account?{' '}
+              <Link
+                to="/login"
+                className="font-semibold text-[#6850C5] dark:text-[#C5B5FF] hover:underline"
+              >
+                Sign in
+              </Link>
+            </p>
+
+            <div className="flex items-center justify-center">
+              <button
+                type="button"
+                onClick={handleEnterDemo}
+                className="min-h-[40px] inline-flex items-center gap-1.5 text-xs font-semibold text-[#6C637E] dark:text-[#B4ABC7] hover:text-[#6850C5] dark:hover:text-[#C5B5FF] transition-colors cursor-pointer"
+              >
+                <span>Explore Demo Mode (Sample Data)</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <p className="flex items-center justify-center gap-1.5 text-[11.5px] text-[#6C637E] dark:text-[#9D93B3] text-center">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#27866A] shrink-0" aria-hidden="true" />
+              <span>Email verification is required after registration</span>
+            </p>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+};

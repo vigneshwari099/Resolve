@@ -1,0 +1,1120 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // GLOBAL SAFETY NET — Default Deny All
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL HARDENED PRIMITIVES (Phase 2B Final Security Patch)
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isDeterministicVersionId(docId, versionNum) {
+      return versionNum is int
+        && versionNum >= 1
+        && versionNum <= 100
+        && docId == ('v' + string(versionNum));
+    }
+
+    function isValidVersionDocId(docId) {
+      return docId is string && docId.matches('^v([1-9][0-9]?|100)$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isOwner(userId) && isVerifiedEmail();
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function userDocPath(userId) {
+      return /databases/$(database)/documents/users/$(userId);
+    }
+
+    function isAccountActive(userId) {
+      return exists(userDocPath(userId))
+        && get(userDocPath(userId)).data.accountStatus == 'active';
+    }
+
+    function isAccountPendingDeletion(userId) {
+      return exists(userDocPath(userId))
+        && get(userDocPath(userId)).data.accountStatus == 'pending_deletion';
+    }
+
+    function caseDocPath(userId, caseId) {
+      return /databases/$(database)/documents/users/$(userId)/cases/$(caseId);
+    }
+
+    function complaintDocPath(userId, caseId, complaintId) {
+      return /databases/$(database)/documents/users/$(userId)/cases/$(caseId)/complaints/$(complaintId);
+    }
+
+    function approvalDocPath(userId, caseId, approvalId) {
+      return /databases/$(database)/documents/users/$(userId)/cases/$(caseId)/approvals/$(approvalId);
+    }
+
+    function evidenceDocPath(userId, caseId, evidenceId) {
+      return /databases/$(database)/documents/users/$(userId)/cases/$(caseId)/evidence/$(evidenceId);
+    }
+
+    function parentCaseExistsAndOwned(userId, caseId) {
+      return exists(caseDocPath(userId, caseId))
+        && get(caseDocPath(userId, caseId)).data.ownerId == request.auth.uid;
+    }
+
+    function parentCaseIsOpen(userId, caseId) {
+      return parentCaseExistsAndOwned(userId, caseId)
+        && get(caseDocPath(userId, caseId)).data.status != 'Resolved';
+    }
+
+    // =========================================================================
+    // FULL ATTACHMENT VALIDATION (EVERY ELEMENT 0..4 OWNED BY SAME USER & CASE)
+    // Max 5 attachments per complaint version keeps batch get()/exists() <= 10.
+    // =========================================================================
+    function isOwnedCaseEvidence(userId, caseId, evidenceId) {
+      return evidenceId is string
+        && isValidId(evidenceId)
+        && exists(evidenceDocPath(userId, caseId, evidenceId))
+        && get(evidenceDocPath(userId, caseId, evidenceId)).data.ownerId == request.auth.uid
+        && get(evidenceDocPath(userId, caseId, evidenceId)).data.caseId == caseId;
+    }
+
+    function allAttachmentsValidAndOwned(userId, caseId, listVal) {
+      return listVal is list
+        && listVal.size() <= 5
+        && listVal.toSet().size() == listVal.size()
+        && (listVal.size() <= 0 || isOwnedCaseEvidence(userId, caseId, listVal[0]))
+        && (listVal.size() <= 1 || isOwnedCaseEvidence(userId, caseId, listVal[1]))
+        && (listVal.size() <= 2 || isOwnedCaseEvidence(userId, caseId, listVal[2]))
+        && (listVal.size() <= 3 || isOwnedCaseEvidence(userId, caseId, listVal[3]))
+        && (listVal.size() <= 4 || isOwnedCaseEvidence(userId, caseId, listVal[4]));
+    }
+
+    function isOwnedEvidenceLockedAfter(userId, caseId, evidenceId) {
+      return evidenceId is string
+        && isValidId(evidenceId)
+        && existsAfter(evidenceDocPath(userId, caseId, evidenceId))
+        && getAfter(evidenceDocPath(userId, caseId, evidenceId)).data.ownerId == request.auth.uid
+        && getAfter(evidenceDocPath(userId, caseId, evidenceId)).data.caseId == caseId
+        && getAfter(evidenceDocPath(userId, caseId, evidenceId)).data.referencedInApprovedComplaint == true;
+    }
+
+    function allAttachmentsLockedAfter(userId, caseId, listVal) {
+      return listVal is list
+        && listVal.size() <= 5
+        && listVal.toSet().size() == listVal.size()
+        && (listVal.size() <= 0 || isOwnedEvidenceLockedAfter(userId, caseId, listVal[0]))
+        && (listVal.size() <= 1 || isOwnedEvidenceLockedAfter(userId, caseId, listVal[1]))
+        && (listVal.size() <= 2 || isOwnedEvidenceLockedAfter(userId, caseId, listVal[2]))
+        && (listVal.size() <= 3 || isOwnedEvidenceLockedAfter(userId, caseId, listVal[3]))
+        && (listVal.size() <= 4 || isOwnedEvidenceLockedAfter(userId, caseId, listVal[4]));
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS
+    // =========================================================================
+
+    function isValidAccessibilityMap(m) {
+      return m is map
+        && m.keys().hasAll(['reducedMotion', 'highContrast', 'largeText'])
+        && m.keys().hasOnly(['reducedMotion', 'highContrast', 'largeText'])
+        && m.reducedMotion is bool
+        && m.highContrast is bool
+        && m.largeText is bool;
+    }
+
+    function isValidPrivacyMap(m) {
+      return m is map
+        && m.keys().hasAll(['autoMaskPII', 'keepVoiceTranscripts'])
+        && m.keys().hasOnly(['autoMaskPII', 'keepVoiceTranscripts'])
+        && m.autoMaskPII is bool
+        && m.keepVoiceTranscripts is bool;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'accountStatus',
+          'activeCaseCount',
+          'language',
+          'appearance',
+          'accessibility',
+          'privacy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'accountStatus',
+          'activeCaseCount',
+          'lastCaseMutationId',
+          'deletionRequestedAt',
+          'language',
+          'appearance',
+          'accessibility',
+          'privacy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isBoundedString(data.displayName, 1, 120)
+        && isBoundedString(data.email, 3, 254)
+        && (request.auth.token.email == null || data.email == request.auth.token.email)
+        && data.accountStatus in ['active', 'pending_deletion']
+        && data.activeCaseCount is int
+        && data.activeCaseCount >= 0
+        && data.activeCaseCount <= 1000
+        && (!('lastCaseMutationId' in data) || isValidId(data.lastCaseMutationId))
+        && (
+          (data.accountStatus == 'active' && !('deletionRequestedAt' in data))
+          || (data.accountStatus == 'pending_deletion' && 'deletionRequestedAt' in data && data.deletionRequestedAt is timestamp)
+        )
+        && data.language in ['en', 'ta', 'hi']
+        && data.appearance in ['light', 'dark', 'system']
+        && isValidAccessibilityMap(data.accessibility)
+        && isValidPrivacyMap(data.privacy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCaseStatusLifecyclePair(status, stage) {
+      return (stage == 'draft_prepared' && status == 'Action Needed')
+        || (
+          stage in [
+            'user_approved',
+            'exported',
+            'submission_reported_by_user',
+            'submission_independently_confirmed',
+            'response_received_user_reported',
+            'response_received_independently_verified'
+          ]
+          && status in ['In Progress', 'Escalated']
+        )
+        || (
+          stage in ['user_confirmed_resolution', 'independently_verified_resolution']
+          && status == 'Resolved'
+        );
+    }
+
+    function isValidGrievanceCase(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'referenceCode',
+          'merchant',
+          'category',
+          'title',
+          'disputedAmountPaise',
+          'currency',
+          'status',
+          'lifecycleStage',
+          'authority',
+          'summary',
+          'latestComplaintVersion',
+          'latestApprovedVersion',
+          'resolutionSource',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'referenceCode',
+          'merchant',
+          'category',
+          'title',
+          'disputedAmountPaise',
+          'currency',
+          'status',
+          'lifecycleStage',
+          'authority',
+          'summary',
+          'followUpDueAt',
+          'deadlineNote',
+          'latestComplaintVersion',
+          'latestApprovedVersion',
+          'latestApprovalId',
+          'submissionReportedAt',
+          'submissionChannelNote',
+          'resolutionSource',
+          'resolvedAt',
+          'resolutionNote',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.referenceCode, 6, 32)
+        && data.referenceCode.matches('^RS-[0-9]{4}-[0-9]{4,8}$')
+        && isBoundedString(data.merchant, 1, 160)
+        && data.category in [
+          'Failed Payment',
+          'Delayed Refund',
+          'Incorrect Billing',
+          'Consumer Dispute'
+        ]
+        && isBoundedString(data.title, 3, 240)
+        // Integer paise only: 1 INR = 100 paise; 0 to 1,000,000,000 paise = INR 1,00,00,000 (INR 1 crore)
+        && data.disputedAmountPaise is int
+        && data.disputedAmountPaise >= 0
+        && data.disputedAmountPaise <= 1000000000
+        && data.currency == 'INR'
+        && data.status in ['Action Needed', 'In Progress', 'Escalated', 'Resolved']
+        && data.lifecycleStage in [
+          'draft_prepared',
+          'user_approved',
+          'exported',
+          'submission_reported_by_user',
+          'submission_independently_confirmed',
+          'response_received_user_reported',
+          'response_received_independently_verified',
+          'user_confirmed_resolution',
+          'independently_verified_resolution'
+        ]
+        && isValidCaseStatusLifecyclePair(data.status, data.lifecycleStage)
+        && isBoundedString(data.authority, 1, 240)
+        && isBoundedString(data.summary, 1, 4000)
+        && (!('followUpDueAt' in data) || data.followUpDueAt is timestamp)
+        && (!('deadlineNote' in data) || isBoundedString(data.deadlineNote, 0, 200))
+        && data.latestComplaintVersion is int
+        && data.latestComplaintVersion >= 0
+        && data.latestComplaintVersion <= 100
+        && data.latestApprovedVersion is int
+        && data.latestApprovedVersion >= 0
+        && data.latestApprovedVersion <= data.latestComplaintVersion
+        && (
+          (data.latestApprovedVersion == 0 && !('latestApprovalId' in data))
+          || (
+            data.latestApprovedVersion > 0
+            && 'latestApprovalId' in data
+            && isDeterministicVersionId(data.latestApprovalId, data.latestApprovedVersion)
+          )
+        )
+        && (!('submissionReportedAt' in data) || data.submissionReportedAt is timestamp)
+        && (!('submissionChannelNote' in data) || isBoundedString(data.submissionChannelNote, 0, 240))
+        && data.resolutionSource in ['none', 'user_confirmed', 'independently_verified']
+        && (
+          (data.status != 'Resolved' && data.resolutionSource == 'none' && !('resolvedAt' in data) && !('resolutionNote' in data))
+          || (
+            data.status == 'Resolved'
+            && data.resolutionSource in ['user_confirmed', 'independently_verified']
+            && 'resolvedAt' in data
+            && data.resolvedAt is timestamp
+            && (!('resolutionNote' in data) || isBoundedString(data.resolutionNote, 0, 1000))
+          )
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidComplaintDraft(data, userId, caseId, complaintId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'caseId',
+          'version',
+          'draftKind',
+          'recipient',
+          'subject',
+          'body',
+          'attachmentIds',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'caseId',
+          'version',
+          'draftKind',
+          'recipient',
+          'subject',
+          'body',
+          'attachmentIds',
+          'status',
+          'exportedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.caseId == caseId
+        && isDeterministicVersionId(complaintId, data.version)
+        && data.draftKind in ['initial', 'follow_up', 'escalation']
+        && isBoundedString(data.recipient, 2, 240)
+        && isBoundedString(data.subject, 3, 300)
+        && isBoundedString(data.body, 20, 12000)
+        && allAttachmentsValidAndOwned(userId, caseId, data.attachmentIds)
+        && data.status in ['draft', 'approved', 'exported']
+        && (
+          (data.status != 'exported' && !('exportedAt' in data))
+          || (data.status == 'exported' && 'exportedAt' in data && data.exportedAt is timestamp)
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApprovalCreate(data, userId, caseId, approvalId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'caseId',
+          'complaintId',
+          'complaintVersion',
+          'draftKind',
+          'recipient',
+          'subject',
+          'body',
+          'attachmentIds',
+          'approvalStatement',
+          'proofScope',
+          'approvedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'caseId',
+          'complaintId',
+          'complaintVersion',
+          'draftKind',
+          'recipient',
+          'subject',
+          'body',
+          'attachmentIds',
+          'approvalStatement',
+          'proofScope',
+          'approvedAt'
+        ])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.caseId == caseId
+        && isDeterministicVersionId(data.complaintId, data.complaintVersion)
+        // Deterministic 1:1 binding: approvalId == complaintId == 'v' + version
+        && approvalId == data.complaintId
+        && data.draftKind in ['initial', 'follow_up', 'escalation']
+        && isBoundedString(data.recipient, 2, 240)
+        && isBoundedString(data.subject, 3, 300)
+        && isBoundedString(data.body, 20, 12000)
+        && allAttachmentsLockedAfter(userId, caseId, data.attachmentIds)
+        && isBoundedString(data.approvalStatement, 10, 500)
+        // Approval is strictly user client approval — never independent proof of submission
+        && data.proofScope == 'user_client_approval'
+        && data.approvedAt == request.time;
+    }
+
+    function approvalMatchesComplaintAndCaseAfter(data, userId, caseId, approvalId) {
+      let c = getAfter(complaintDocPath(userId, caseId, data.complaintId)).data;
+      let parentCase = getAfter(caseDocPath(userId, caseId)).data;
+      return existsAfter(complaintDocPath(userId, caseId, data.complaintId))
+        && c.ownerId == request.auth.uid
+        && c.caseId == caseId
+        && c.status == 'approved'
+        && c.version == data.complaintVersion
+        && c.draftKind == data.draftKind
+        && c.recipient == data.recipient
+        && c.subject == data.subject
+        && c.body == data.body
+        && c.attachmentIds == data.attachmentIds
+        // Prevents orphaned approval records by requiring atomic parent case binding
+        && parentCase.ownerId == request.auth.uid
+        && parentCase.lifecycleStage == 'user_approved'
+        && parentCase.latestApprovedVersion == data.complaintVersion
+        && parentCase.latestApprovalId == approvalId;
+    }
+
+    function isValidEvidenceDoc(data, userId, caseId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'caseId',
+          'name',
+          'fileType',
+          'mimeType',
+          'sizeBytes',
+          'processingStatus',
+          'extractionSource',
+          'cloudSynced',
+          'referencedInApprovedComplaint',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'caseId',
+          'name',
+          'fileType',
+          'mimeType',
+          'sizeBytes',
+          'fileSha256',
+          'userNote',
+          'processingStatus',
+          'extractionSource',
+          'cloudSynced',
+          'referencedInApprovedComplaint',
+          'lockedByApprovalId',
+          'createdAt'
+        ])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.caseId == caseId
+        && isBoundedString(data.name, 1, 255)
+        && data.fileType in ['pdf', 'image']
+        && data.mimeType in ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']
+        // Strict 5 MB limit (5 * 1024 * 1024 bytes)
+        && data.sizeBytes is int
+        && data.sizeBytes > 0
+        && data.sizeBytes <= 5242880
+        && (!('fileSha256' in data) || (isBoundedString(data.fileSha256, 64, 64) && data.fileSha256.matches('^[a-f0-9]{64}$')))
+        && (!('userNote' in data) || isBoundedString(data.userNote, 0, 500))
+        && data.processingStatus == 'pending'
+        && data.extractionSource == 'none'
+        && data.cloudSynced == false
+        && data.referencedInApprovedComplaint is bool
+        && (
+          (data.referencedInApprovedComplaint == false && !('lockedByApprovalId' in data))
+          || (data.referencedInApprovedComplaint == true && 'lockedByApprovalId' in data && isValidVersionDocId(data.lockedByApprovalId))
+        )
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTimelineCreate(data, userId, caseId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'caseId',
+          'title',
+          'actor',
+          'verificationLevel',
+          'detail',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'caseId',
+          'title',
+          'actor',
+          'verificationLevel',
+          'detail',
+          'createdAt'
+        ])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.caseId == caseId
+        && isBoundedString(data.title, 2, 180)
+        // Strict separation: clients can only log 'user' or 'user_reported_merchant' with 'user_reported' level
+        && data.actor in ['user', 'user_reported_merchant']
+        && data.verificationLevel == 'user_reported'
+        && isBoundedString(data.detail, 1, 4000)
+        && data.createdAt == request.time;
+    }
+
+    function isValidNotification(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'caseId',
+          'caseRef',
+          'title',
+          'detail',
+          'kind',
+          'unread',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'caseId',
+          'caseRef',
+          'title',
+          'detail',
+          'kind',
+          'unread',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.caseId)
+        && isBoundedString(data.caseRef, 6, 32)
+        && data.caseRef.matches('^RS-[0-9]{4}-[0-9]{4,8}$')
+        && isBoundedString(data.title, 2, 180)
+        && isBoundedString(data.detail, 1, 1000)
+        && data.kind in ['Update', 'Deadline', 'Action']
+        && data.unread is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // 1. USERS COLLECTION — /users/{userId}
+    // =========================================================================
+    match /users/{userId} {
+      // Unverified owner may read own profile during onboarding / verification
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      // Owner initializes own active profile on signup (activeCaseCount must start at 0)
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().accountStatus == 'active'
+        && incoming().activeCaseCount == 0
+        && !('lastCaseMutationId' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action A: Update preferences while account is active
+          (
+            existing().accountStatus == 'active'
+            && incoming().accountStatus == 'active'
+            && incoming().activeCaseCount == existing().activeCaseCount
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'language',
+              'appearance',
+              'accessibility',
+              'privacy',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Action B: Irreversible one-way initiation of account & personal data deletion
+          (
+            existing().accountStatus == 'active'
+            && incoming().accountStatus == 'pending_deletion'
+            && incoming().activeCaseCount == existing().activeCaseCount
+            && incoming().deletionRequestedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'accountStatus',
+              'deletionRequestedAt',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Action C: Atomic case count increment strictly paired with creating a brand-new case doc
+          (
+            isVerifiedEmail()
+            && existing().accountStatus == 'active'
+            && incoming().accountStatus == 'active'
+            && incoming().activeCaseCount == existing().activeCaseCount + 1
+            && 'lastCaseMutationId' in incoming()
+            && !exists(caseDocPath(userId, incoming().lastCaseMutationId))
+            && existsAfter(caseDocPath(userId, incoming().lastCaseMutationId))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'activeCaseCount',
+              'lastCaseMutationId',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Action D: Atomic case count decrement strictly paired with deleting an existing case during pending_deletion
+          (
+            isVerifiedEmail()
+            && existing().accountStatus == 'pending_deletion'
+            && incoming().accountStatus == 'pending_deletion'
+            && incoming().activeCaseCount == existing().activeCaseCount - 1
+            && 'lastCaseMutationId' in incoming()
+            && exists(caseDocPath(userId, incoming().lastCaseMutationId))
+            && !existsAfter(caseDocPath(userId, incoming().lastCaseMutationId))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'activeCaseCount',
+              'lastCaseMutationId',
+              'updatedAt'
+            ])
+          )
+        );
+
+      // Prevents premature profile deletion while top-level case documents remain
+      allow delete: if isOwner(userId)
+        && isValidId(userId)
+        && existing().accountStatus == 'pending_deletion'
+        && existing().activeCaseCount == 0;
+
+      // =======================================================================
+      // 2. GRIEVANCE CASES — /users/{userId}/cases/{caseId}
+      // =======================================================================
+      match /cases/{caseId} {
+        // Verified email strictly required for reading sensitive grievance cases
+        allow get: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(caseId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isVerifiedOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        // Verified owner on an active account creates a new case atomically with activeCaseCount + 1
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(caseId)
+          && isValidGrievanceCase(incoming(), userId)
+          && incoming().status == 'Action Needed'
+          && incoming().lifecycleStage == 'draft_prepared'
+          && incoming().latestComplaintVersion == 0
+          && incoming().latestApprovedVersion == 0
+          && incoming().resolutionSource == 'none'
+          && !('submissionReportedAt' in incoming())
+          && !('submissionChannelNote' in incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isAccountActive(userId)
+          && getAfter(userDocPath(userId)).data.activeCaseCount == get(userDocPath(userId)).data.activeCaseCount + 1
+          && getAfter(userDocPath(userId)).data.lastCaseMutationId == caseId;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(caseId)
+          && isValidGrievanceCase(incoming(), userId)
+          && existing().ownerId == request.auth.uid
+          && existing().status != 'Resolved'
+          && incoming().ownerId == existing().ownerId
+          && incoming().referenceCode == existing().referenceCode
+          && incoming().currency == existing().currency
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isAccountActive(userId)
+          && (
+            // Action A: Edit case metadata & structured deadline while open
+            (
+              incoming().status == existing().status
+              && incoming().lifecycleStage == existing().lifecycleStage
+              && incoming().latestComplaintVersion == existing().latestComplaintVersion
+              && incoming().latestApprovedVersion == existing().latestApprovedVersion
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'merchant',
+                'category',
+                'title',
+                'disputedAmountPaise',
+                'authority',
+                'summary',
+                'followUpDueAt',
+                'deadlineNote',
+                'updatedAt'
+              ])
+            )
+            ||
+            // Action B: Atomic version allocation strictly bound to creating deterministic complaints/v{N}
+            (
+              incoming().status == existing().status
+              && incoming().lifecycleStage == existing().lifecycleStage
+              && incoming().latestComplaintVersion == existing().latestComplaintVersion + 1
+              && incoming().latestApprovedVersion == existing().latestApprovedVersion
+              && existsAfter(complaintDocPath(userId, caseId, 'v' + string(incoming().latestComplaintVersion)))
+              && getAfter(complaintDocPath(userId, caseId, 'v' + string(incoming().latestComplaintVersion))).data.version == incoming().latestComplaintVersion
+              && getAfter(complaintDocPath(userId, caseId, 'v' + string(incoming().latestComplaintVersion))).data.status == 'draft'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'latestComplaintVersion',
+                'updatedAt'
+              ])
+            )
+            ||
+            // Action C: Advance case to 'user_approved' atomically bound to complaints/v{N} and approvals/v{N}
+            (
+              existing().lifecycleStage in [
+                'draft_prepared',
+                'user_approved',
+                'exported',
+                'submission_reported_by_user',
+                'response_received_user_reported'
+              ]
+              && incoming().lifecycleStage == 'user_approved'
+              && incoming().status in ['In Progress', 'Escalated']
+              && (existing().status != 'Action Needed' || incoming().status == 'In Progress')
+              && incoming().latestApprovedVersion > existing().latestApprovedVersion
+              && incoming().latestApprovedVersion <= incoming().latestComplaintVersion
+              && isDeterministicVersionId(incoming().latestApprovalId, incoming().latestApprovedVersion)
+              && existsAfter(approvalDocPath(userId, caseId, incoming().latestApprovalId))
+              && getAfter(approvalDocPath(userId, caseId, incoming().latestApprovalId)).data.complaintVersion == incoming().latestApprovedVersion
+              && getAfter(complaintDocPath(userId, caseId, incoming().latestApprovalId)).data.status == 'approved'
+              && getAfter(complaintDocPath(userId, caseId, incoming().latestApprovalId)).data.version == incoming().latestApprovedVersion
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'lifecycleStage',
+                'latestApprovedVersion',
+                'latestApprovalId',
+                'followUpDueAt',
+                'deadlineNote',
+                'updatedAt'
+              ])
+            )
+            ||
+            // Action D: Record draft export strictly from 'user_approved' and bound to complaints/v{N}.status == 'exported'
+            (
+              existing().latestApprovedVersion > 0
+              && existing().lifecycleStage == 'user_approved'
+              && incoming().lifecycleStage == 'exported'
+              && incoming().status == existing().status
+              && getAfter(complaintDocPath(userId, caseId, existing().latestApprovalId)).data.status == 'exported'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'lifecycleStage',
+                'updatedAt'
+              ])
+            )
+            ||
+            // Action E: User reports external submission strictly from 'user_approved' or 'exported'
+            // (distinct from server-only 'submission_independently_confirmed')
+            (
+              existing().latestApprovedVersion > 0
+              && existing().lifecycleStage in ['user_approved', 'exported']
+              && incoming().lifecycleStage == 'submission_reported_by_user'
+              && incoming().status in ['In Progress', 'Escalated']
+              && incoming().submissionReportedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'lifecycleStage',
+                'submissionReportedAt',
+                'submissionChannelNote',
+                'followUpDueAt',
+                'deadlineNote',
+                'updatedAt'
+              ])
+            )
+            ||
+            // Action F: Log user-reported response or escalate strictly after submission was reported
+            // ('response_received_independently_verified' is strictly blocked for clients)
+            (
+              existing().latestApprovedVersion > 0
+              && existing().lifecycleStage in ['submission_reported_by_user', 'response_received_user_reported']
+              && (
+                incoming().lifecycleStage == 'response_received_user_reported'
+                || (
+                  incoming().lifecycleStage == existing().lifecycleStage
+                  && existing().status == 'In Progress'
+                  && incoming().status == 'Escalated'
+                )
+              )
+              && incoming().status in ['In Progress', 'Escalated']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'lifecycleStage',
+                'followUpDueAt',
+                'deadlineNote',
+                'updatedAt'
+              ])
+            )
+            ||
+            // Action G: User-confirmed resolution (terminal; cannot forge 'independently_verified_resolution')
+            (
+              existing().latestApprovedVersion > 0
+              && existing().lifecycleStage in [
+                'user_approved',
+                'exported',
+                'submission_reported_by_user',
+                'response_received_user_reported'
+              ]
+              && existing().status in ['In Progress', 'Escalated']
+              && incoming().status == 'Resolved'
+              && incoming().lifecycleStage == 'user_confirmed_resolution'
+              && incoming().resolutionSource == 'user_confirmed'
+              && incoming().resolvedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'lifecycleStage',
+                'resolutionSource',
+                'resolvedAt',
+                'resolutionNote',
+                'deadlineNote',
+                'updatedAt'
+              ])
+            )
+          );
+
+        // Deletion blocked on active accounts; permitted during pending_deletion atomically with activeCaseCount - 1
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(caseId)
+          && existing().ownerId == request.auth.uid
+          && isAccountPendingDeletion(userId)
+          && getAfter(userDocPath(userId)).data.activeCaseCount == get(userDocPath(userId)).data.activeCaseCount - 1
+          && getAfter(userDocPath(userId)).data.lastCaseMutationId == caseId;
+
+        // =====================================================================
+        // 3. VERSIONED COMPLAINT DRAFTS — .../cases/{caseId}/complaints/{complaintId}
+        // =====================================================================
+        match /complaints/{complaintId} {
+          allow get: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(caseId)
+            && isValidVersionDocId(complaintId)
+            && existing().ownerId == request.auth.uid;
+
+          allow list: if isVerifiedOwner(userId)
+            && resource.data.ownerId == request.auth.uid;
+
+          // Deterministic ID ('v1'..'v100') and atomic version allocation with parent case
+          allow create: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(caseId)
+            && isValidComplaintDraft(incoming(), userId, caseId, complaintId)
+            && incoming().status == 'draft'
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && isAccountActive(userId)
+            && parentCaseIsOpen(userId, caseId)
+            && incoming().version == get(caseDocPath(userId, caseId)).data.latestComplaintVersion + 1
+            && getAfter(caseDocPath(userId, caseId)).data.latestComplaintVersion == incoming().version;
+
+          allow update: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(caseId)
+            && isValidComplaintDraft(incoming(), userId, caseId, complaintId)
+            && existing().ownerId == request.auth.uid
+            && incoming().ownerId == existing().ownerId
+            && incoming().caseId == existing().caseId
+            && incoming().version == existing().version
+            && incoming().draftKind == existing().draftKind
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && isAccountActive(userId)
+            && parentCaseIsOpen(userId, caseId)
+            && (
+              // Action A: Edit draft content strictly BEFORE approval
+              (
+                existing().status == 'draft'
+                && incoming().status == 'draft'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'recipient',
+                  'subject',
+                  'body',
+                  'attachmentIds',
+                  'updatedAt'
+                ])
+              )
+              ||
+              // Action B: Lock draft as 'approved' atomically with matching immutable ApprovalRecord
+              (
+                existing().status == 'draft'
+                && incoming().status == 'approved'
+                && incoming().recipient == existing().recipient
+                && incoming().subject == existing().subject
+                && incoming().body == existing().body
+                && incoming().attachmentIds == existing().attachmentIds
+                && existsAfter(approvalDocPath(userId, caseId, complaintId))
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status',
+                  'updatedAt'
+                ])
+              )
+              ||
+              // Action C: Record export on an already-approved complaint atomically with case export transition
+              (
+                existing().status == 'approved'
+                && incoming().status == 'exported'
+                && incoming().exportedAt == request.time
+                && getAfter(caseDocPath(userId, caseId)).data.latestApprovalId == complaintId
+                && getAfter(caseDocPath(userId, caseId)).data.lifecycleStage == 'exported'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status',
+                  'exportedAt',
+                  'updatedAt'
+                ])
+              )
+            );
+
+          allow delete: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(caseId)
+            && isValidVersionDocId(complaintId)
+            && existing().ownerId == request.auth.uid
+            && isAccountPendingDeletion(userId);
+        }
+
+        // =====================================================================
+        // 4. IMMUTABLE APPROVAL RECORDS — .../cases/{caseId}/approvals/{approvalId}
+        // =====================================================================
+        match /approvals/{approvalId} {
+          allow get: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(caseId)
+            && isValidVersionDocId(approvalId)
+            && existing().ownerId == request.auth.uid;
+
+          allow list: if isVerifiedOwner(userId)
+            && resource.data.ownerId == request.auth.uid;
+
+          // Atomic binding: must match complaint doc, lock all referenced evidence, and update parent case
+          allow create: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(caseId)
+            && isValidVersionDocId(approvalId)
+            && isValidApprovalCreate(incoming(), userId, caseId, approvalId)
+            && isAccountActive(userId)
+            && parentCaseIsOpen(userId, caseId)
+            && approvalMatchesComplaintAndCaseAfter(incoming(), userId, caseId, approvalId);
+
+          // Permanently immutable after creation
+          allow update: if false;
+
+          // Deletable only during irreversible personal data erasure
+          allow delete: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(caseId)
+            && isValidVersionDocId(approvalId)
+            && existing().ownerId == request.auth.uid
+            && isAccountPendingDeletion(userId);
+        }
+
+        // =====================================================================
+        // 5. EVIDENCE METADATA — .../cases/{caseId}/evidence/{evidenceId}
+        // =====================================================================
+        match /evidence/{evidenceId} {
+          allow get: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(caseId)
+            && isValidId(evidenceId)
+            && existing().ownerId == request.auth.uid;
+
+          allow list: if isVerifiedOwner(userId)
+            && resource.data.ownerId == request.auth.uid;
+
+          allow create: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(caseId)
+            && isValidId(evidenceId)
+            && isValidEvidenceDoc(incoming(), userId, caseId)
+            && incoming().referencedInApprovedComplaint == false
+            && incoming().createdAt == request.time
+            && isAccountActive(userId)
+            && parentCaseIsOpen(userId, caseId);
+
+          // One-way client lock ONLY: marks evidence as referenced in an approved complaint atomically with ApprovalRecord
+          allow update: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(caseId)
+            && isValidId(evidenceId)
+            && isValidEvidenceDoc(incoming(), userId, caseId)
+            && existing().ownerId == request.auth.uid
+            && incoming().ownerId == existing().ownerId
+            && incoming().caseId == existing().caseId
+            && incoming().createdAt == existing().createdAt
+            && existing().referencedInApprovedComplaint == false
+            && incoming().referencedInApprovedComplaint == true
+            && existsAfter(approvalDocPath(userId, caseId, incoming().lockedByApprovalId))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'referencedInApprovedComplaint',
+              'lockedByApprovalId'
+            ])
+            && isAccountActive(userId)
+            && parentCaseIsOpen(userId, caseId);
+
+          // Active-account deletion strictly blocked once referenced by an approved complaint or processed
+          allow delete: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(caseId)
+            && isValidId(evidenceId)
+            && existing().ownerId == request.auth.uid
+            && (
+              (
+                isAccountActive(userId)
+                && existing().processingStatus == 'pending'
+                && existing().extractionSource == 'none'
+                && existing().referencedInApprovedComplaint == false
+                && parentCaseIsOpen(userId, caseId)
+              )
+              || isAccountPendingDeletion(userId)
+            );
+        }
+
+        // =====================================================================
+        // 6. CASE TIMELINE — .../cases/{caseId}/timeline/{entryId}
+        // =====================================================================
+        match /timeline/{entryId} {
+          allow get: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(caseId)
+            && isValidId(entryId)
+            && existing().ownerId == request.auth.uid;
+
+          allow list: if isVerifiedOwner(userId)
+            && resource.data.ownerId == request.auth.uid;
+
+          allow create: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(caseId)
+            && isValidId(entryId)
+            && isValidTimelineCreate(incoming(), userId, caseId)
+            && isAccountActive(userId)
+            && parentCaseIsOpen(userId, caseId);
+
+          allow update: if false;
+
+          allow delete: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(caseId)
+            && isValidId(entryId)
+            && existing().ownerId == request.auth.uid
+            && isAccountPendingDeletion(userId);
+        }
+      }
+
+      // =======================================================================
+      // 7. NOTIFICATIONS — /users/{userId}/notifications/{notificationId}
+      // =======================================================================
+      match /notifications/{notificationId} {
+        allow get: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(notificationId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isVerifiedOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        // Server-only notification creation
+        allow create: if false;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(notificationId)
+          && isValidNotification(incoming(), userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().caseId == existing().caseId
+          && incoming().caseRef == existing().caseRef
+          && incoming().title == existing().title
+          && incoming().detail == existing().detail
+          && incoming().kind == existing().kind
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['unread', 'updatedAt']);
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(notificationId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

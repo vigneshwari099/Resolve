@@ -1,0 +1,6 @@
+{
+  "name": "RESOLVE AI",
+  "description": "Multilingual, voice-first consumer grievance resolution agent. Life is complicated. Solutions shouldn't be.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
