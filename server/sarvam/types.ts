@@ -1,10 +1,11 @@
-export type SarvamLocaleCode = 'en-IN' | 'ta-IN' | 'hi-IN';
+import {
+  SUPPORTED_SARVAM_LOCALES as CENTRAL_SARVAM_LOCALES,
+  type SarvamLocaleCode as CentralSarvamLocaleCode,
+} from '../../src/i18n/languages.ts';
 
-export const SUPPORTED_SARVAM_LOCALES: readonly SarvamLocaleCode[] = [
-  'en-IN',
-  'ta-IN',
-  'hi-IN',
-] as const;
+export type SarvamLocaleCode = CentralSarvamLocaleCode;
+
+export const SUPPORTED_SARVAM_LOCALES: readonly SarvamLocaleCode[] = CENTRAL_SARVAM_LOCALES;
 
 export type SarvamCapabilityStatus =
   | 'credentials_configured'
@@ -32,6 +33,9 @@ export interface SarvamConfig {
 
 export interface SarvamErrorDetail {
   code: string;
+  providerCode?: string | null;
+  stage?: string | null;
+  jobId?: string | null;
   httpStatus: number | null;
   retryable: boolean;
   endpoint: string;
@@ -133,6 +137,8 @@ export interface SarvamDocumentExtractInput {
   mimeType: string;
   languageCode?: SarvamLocaleCode;
   outputFormat?: 'md' | 'html' | 'json';
+  idempotencyKey?: string;
+  existingJobId?: string;
 }
 
 export interface SarvamDocumentExtractResult {
@@ -140,6 +146,7 @@ export interface SarvamDocumentExtractResult {
   model: string;
   endpoint: string;
   jobState: string;
+  extractedText?: string;
   extractedTextPreview: string;
   extractedLength: number;
   httpStatus: number;

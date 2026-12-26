@@ -45,6 +45,7 @@ export function sanitizeProviderError(raw: unknown): string {
   const str = typeof raw === 'string' ? raw : JSON.stringify(raw || '');
   const redacted = redactSensitiveString(str)
     .replace(/sk_[a-zA-Z0-9_-]{8,}/g, '[REDACTED_KEY]')
+    .replace(/https?:\/\/[^\s"'<>]+/gi, '[REDACTED_URL]')
     .replace(/\s+/g, ' ')
     .trim();
   return redacted.slice(0, 260) || 'Provider request failed.';
@@ -56,6 +57,8 @@ export interface SarvamFetchOptions {
   model: string;
   body?: string | FormData;
   contentType?: string;
+  extraHeaders?: Record<string, string>;
+  stage?: string;
   timeoutMs?: number;
   maxRetries?: number;
   fetchImpl?: typeof fetch;
@@ -119,6 +122,7 @@ export async function sarvamFetchJson<T = unknown>(
       const headers: Record<string, string> = {
         'api-subscription-key': config.apiKey,
         Accept: 'application/json',
+        ...(opts.extraHeaders || {}),
       };
       if (opts.contentType) {
         headers['Content-Type'] = opts.contentType;
@@ -170,8 +174,17 @@ export async function sarvamFetchJson<T = unknown>(
           continue;
         }
 
+        const rawProviderCode =
+          typeof (parsed as { error?: { code?: string } })?.error?.code === 'string'
+            ? (parsed as { error: { code: string } }).error.code
+            : typeof (parsed as { code?: string })?.code === 'string'
+              ? (parsed as { code: string }).code
+              : null;
+
         throw new SarvamApiError({
           code: mapStatusToErrorCode(response.status),
+          providerCode: rawProviderCode ? rawProviderCode.slice(0, 80) : null,
+          stage: opts.stage ?? null,
           httpStatus: response.status,
           retryable,
           endpoint: endpointPath,
@@ -216,6 +229,8 @@ export async function sarvamFetchJson<T = unknown>(
 
       throw new SarvamApiError({
         code: isTimeout ? 'SARVAM_TIMEOUT' : 'SARVAM_NETWORK_ERROR',
+        providerCode: isTimeout ? 'ABORT_TIMEOUT' : 'FETCH_FAILED',
+        stage: opts.stage ?? null,
         httpStatus: null,
         retryable: true,
         endpoint: endpointPath,

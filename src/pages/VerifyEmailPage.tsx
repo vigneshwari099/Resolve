@@ -2,13 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, LogOut, Mail, RefreshCw } from 'lucide-react';
 import { BrandLogo } from '@/src/components/BrandLogo';
+import { LanguageSelector } from '@/src/components/LanguageSelector';
 import { Button } from '@/src/components/ui/button';
 import { useApp } from '@/src/context/AppContext';
+import { getTranslations } from '@/src/i18n/translations';
 import { firebaseAuthService } from '@/src/services/firebaseAuth';
 
 export const VerifyEmailPage: React.FC = () => {
   const navigate = useNavigate();
-  const { authUser, refreshAuthUser, signOutUser } = useApp();
+  const { language, setLanguage, authUser, refreshAuthUser, signOutUser } = useApp();
+  const t = getTranslations(language);
 
   const [checking, setChecking] = useState(false);
   const [resending, setResending] = useState(false);
@@ -63,19 +66,31 @@ export const VerifyEmailPage: React.FC = () => {
 
   const handleSignOut = async () => {
     await signOutUser();
+    navigate('/', { replace: true });
+  };
+
+  const handleUseAnotherAccount = async () => {
+    await signOutUser();
     navigate('/login', { replace: true });
   };
 
   return (
     <div className="min-h-dvh bg-[#F4F5F9] dark:bg-[#171226] flex flex-col px-4 py-4 sm:px-6 sm:py-6">
-      <div className="max-w-[440px] w-full mx-auto">
+      <div className="max-w-[440px] w-full mx-auto flex items-center justify-between gap-3">
         <Link
           to="/"
           className="inline-flex items-center gap-1.5 min-h-[40px] text-xs font-medium text-[#6C637E] dark:text-[#B4ABC7] hover:text-[#171226] dark:hover:text-white transition-colors"
         >
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Back to home</span>
+          <span>{t.nav.backToHome}</span>
         </Link>
+        <LanguageSelector
+          value={language}
+          onChange={setLanguage}
+          variant="compact"
+          align="right"
+          testId="verify-language-selector"
+        />
       </div>
 
       <main className="flex-1 flex flex-col justify-center max-w-[440px] w-full mx-auto py-3 sm:py-5 space-y-5">
@@ -92,15 +107,13 @@ export const VerifyEmailPage: React.FC = () => {
 
           <div className="space-y-1.5">
             <h1 className="text-2xl font-bold tracking-[-0.02em] text-[#171226] dark:text-white">
-              Verify your email address
+              {t.auth.verifyTitle}
             </h1>
             <p className="text-sm leading-relaxed text-[#5C5470] dark:text-[#B4ABC7]">
-              For your account security, Resolve requires a verified email before opening your
-              grievance workspace. We sent a verification link to{' '}
+              {t.auth.verifySubtitle}{' '}
               <span className="font-semibold text-[#171226] dark:text-white">
-                {authUser?.email || 'your email address'}
+                {authUser?.email || ''}
               </span>
-              .
             </p>
           </div>
 
@@ -129,7 +142,7 @@ export const VerifyEmailPage: React.FC = () => {
               className="w-full"
             >
               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-              <span>{checking ? 'Checking status...' : "I've Verified — Continue"}</span>
+              <span>{checking ? t.auth.checkingStatus : t.auth.verifyContinueButton}</span>
             </Button>
 
             <Button
@@ -143,10 +156,10 @@ export const VerifyEmailPage: React.FC = () => {
               <RefreshCw className="w-4 h-4" aria-hidden="true" />
               <span>
                 {cooldown > 0
-                  ? `Resend verification email (${cooldown}s)`
+                  ? `${t.auth.resendVerification} (${cooldown}s)`
                   : resending
-                    ? 'Sending...'
-                    : 'Resend verification email'}
+                    ? '...'
+                    : t.auth.resendVerification}
               </span>
             </Button>
           </div>
@@ -158,14 +171,15 @@ export const VerifyEmailPage: React.FC = () => {
               className="inline-flex items-center gap-1.5 text-xs font-medium text-[#6C637E] hover:text-[#171226] dark:hover:text-white cursor-pointer min-h-[36px]"
             >
               <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Sign out</span>
+              <span>{t.nav.signOut}</span>
             </button>
-            <Link
-              to="/login"
-              className="text-xs font-semibold text-[#6850C5] dark:text-[#C5B5FF] hover:underline"
+            <button
+              type="button"
+              onClick={handleUseAnotherAccount}
+              className="text-xs font-semibold text-[#6850C5] dark:text-[#C5B5FF] hover:underline cursor-pointer min-h-[36px]"
             >
-              Use another account
-            </Link>
+              {t.auth.useAnotherAccount}
+            </button>
           </div>
         </div>
       </main>

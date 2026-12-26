@@ -6,6 +6,8 @@
  * or Aurora Bloom visual identity in subsequent development phases.
  */
 
+import type { AppLanguage as CentralizedAppLanguage } from '@/src/i18n/languages';
+
 export const RESOLVE_COLORS = {
   midnight: '#171226',
   irisPurple: '#6850C5',
@@ -35,6 +37,14 @@ export const RESOLVE_TYPOGRAPHY = {
     en: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif",
     ta: "'Noto Sans Tamil', 'Plus Jakarta Sans', sans-serif",
     hi: "'Noto Sans Devanagari', 'Plus Jakarta Sans', sans-serif",
+    te: "'Noto Sans Telugu', 'Plus Jakarta Sans', sans-serif",
+    kn: "'Noto Sans Kannada', 'Plus Jakarta Sans', sans-serif",
+    ml: "'Noto Sans Malayalam', 'Plus Jakarta Sans', sans-serif",
+    bn: "'Noto Sans Bengali', 'Plus Jakarta Sans', sans-serif",
+    mr: "'Noto Sans Devanagari', 'Plus Jakarta Sans', sans-serif",
+    gu: "'Noto Sans Gujarati', 'Plus Jakarta Sans', sans-serif",
+    pa: "'Noto Sans Gurmukhi', 'Plus Jakarta Sans', sans-serif",
+    od: "'Noto Sans Oriya', 'Plus Jakarta Sans', sans-serif",
     mono: "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace",
   },
   scale: {
@@ -93,4 +103,4 @@ export const AURORA_BLOOM_SPEC = {
 } as const;
 
 export type AuroraBloomState = (typeof AURORA_BLOOM_SPEC.states)[number];
-export type AppLanguage = 'en' | 'ta' | 'hi';
+export type AppLanguage = CentralizedAppLanguage;

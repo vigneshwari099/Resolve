@@ -1,38 +1,57 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Keyboard, Mic, MicOff, RotateCcw, Volume2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Keyboard,
+  Mic,
+  MicOff,
+  RotateCcw,
+  Volume2,
+} from 'lucide-react';
 import { AuroraBloom } from '@/src/components/AuroraBloom';
 import { BrandLogo } from '@/src/components/BrandLogo';
+import { LanguageSelector } from '@/src/components/LanguageSelector';
 import { Button } from '@/src/components/ui/button';
 import { useApp } from '@/src/context/AppContext';
-import { COPY, LANGUAGE_OPTIONS } from '@/src/i18n/translations';
-import { LANGUAGE_TO_SARVAM_LOCALE, sarvamClient } from '@/src/services/sarvam';
+import { getLanguageDefinition } from '@/src/i18n/languages';
+import { COPY, getTranslations } from '@/src/i18n/translations';
+import {
+  extensionForAudioMime,
+  pickSupportedRecorderMimeType,
+} from '@/src/lib/audioPlayback';
+import {
+  LANGUAGE_TO_SARVAM_LOCALE,
+  SarvamClientError,
+  sarvamClient,
+} from '@/src/services/sarvam';
 import type { AuroraBloomState } from '@/src/theme/tokens';
 import { cn } from '@/src/lib/utils';
 
 export const VoiceAssistantPage: React.FC = () => {
   const navigate = useNavigate();
-  const { language, setLanguage, accessibility, setDraft, isDemoMode } = useApp();
+  const { language, setLanguage, accessibility, privacy, setDraft, isDemoMode } = useApp();
   const copy = COPY[language];
+  const t = getTranslations(language);
 
   const [bloomState, setBloomState] = useState<AuroraBloomState>('idle');
   const [audioLevel, setAudioLevel] = useState(0.24);
   const [micConnected, setMicConnected] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string>(
-    isDemoMode
-      ? 'Tap the microphone to try a sample voice walkthrough.'
-      : 'Tap the microphone to check audio input, or switch to text to describe your issue.'
-  );
+  const [customStatusMessage, setCustomStatusMessage] = useState<string | null>(null);
   const [transcript, setTranscript] = useState<string>('');
   const [liveFallbackVisible, setLiveFallbackVisible] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
 
   const streamRef = useRef<MediaStream | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
   const simIntervalRef = useRef<number | null>(null);
 
-  const activeLanguageLabel =
-    LANGUAGE_OPTIONS.find((opt) => opt.code === language)?.nativeName || 'English';
+  const activeLanguageLabel = getLanguageDefinition(language).nativeName;
+  const statusMessage =
+    customStatusMessage ?? (isDemoMode ? t.voice.demoBanner : t.voice.readyPrompt);
 
   const stopAudioEngine = () => {
     if (rafRef.current !== null) {
@@ -44,7 +63,7 @@ export const VoiceAssistantPage: React.FC = () => {
       simIntervalRef.current = null;
     }
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current.getTracks().forEach((tr) => tr.stop());
       streamRef.current = null;
     }
     if (audioCtxRef.current) {
@@ -56,19 +75,95 @@ export const VoiceAssistantPage: React.FC = () => {
 
   useEffect(() => {
     return () => {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.onstop = null;
+        recorderRef.current.stop();
+      }
       stopAudioEngine();
+      setTranscript('');
     };
   }, []);
 
   const startListening = async () => {
     stopAudioEngine();
     setLiveFallbackVisible(false);
+    setVoiceError(null);
     setBloomState('listening');
 
     try {
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         streamRef.current = stream;
+
+        if (!isDemoMode && typeof MediaRecorder !== 'undefined') {
+          const mimeType = pickSupportedRecorderMimeType();
+          const recorder = mimeType
+            ? new MediaRecorder(stream, { mimeType })
+            : new MediaRecorder(stream);
+          chunksRef.current = [];
+          recorderRef.current = recorder;
+
+          recorder.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) {
+              chunksRef.current.push(ev.data);
+            }
+          };
+
+          recorder.onstop = () => {
+            const finalMime = recorder.mimeType || mimeType || 'audio/webm';
+            const audioBlob = new Blob(chunksRef.current, { type: finalMime });
+            chunksRef.current = [];
+            stopAudioEngine();
+
+            if (audioBlob.size < 256) {
+              setBloomState('idle');
+              setLiveFallbackVisible(true);
+              setVoiceError(t.voice.sttUnavailableFallback);
+              setCustomStatusMessage(null);
+              return;
+            }
+
+            void (async () => {
+              setBloomState('processing');
+              setCustomStatusMessage(t.voice.processingPrompt);
+              try {
+                const locale = LANGUAGE_TO_SARVAM_LOCALE[language];
+                const result = await sarvamClient.transcribeSpeechLive({
+                  audioBlob,
+                  locale,
+                  filename: `voice-assistant.${extensionForAudioMime(finalMime)}`,
+                });
+                if (!result.transcript) {
+                  setBloomState('idle');
+                  setLiveFallbackVisible(true);
+                  setVoiceError(t.voice.sttUnavailableFallback);
+                  setCustomStatusMessage(null);
+                  return;
+                }
+                setTranscript(result.transcript);
+                if (privacy.keepVoiceTranscripts) {
+                  setDraft((prev) => ({
+                    ...prev,
+                    issueText: result.transcript,
+                    issueTextFromVoice: true,
+                  }));
+                }
+                setBloomState('completed');
+                setCustomStatusMessage(t.voice.completedPrompt);
+              } catch (err) {
+                setBloomState('idle');
+                setLiveFallbackVisible(true);
+                const msg =
+                  err instanceof SarvamClientError ? err.message : t.voice.sttUnavailableFallback;
+                setVoiceError(msg);
+                setCustomStatusMessage(null);
+              }
+            })();
+          };
+
+          recorder.start();
+        }
+
         const AudioCtx =
           window.AudioContext ||
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -82,12 +177,12 @@ export const VoiceAssistantPage: React.FC = () => {
 
         const dataArray = new Uint8Array(analyser.frequencyBinCount);
         setMicConnected(true);
-        setStatusMessage('Listening to your microphone. Tap again when you finish speaking.');
+        setCustomStatusMessage(t.voice.listeningPrompt);
 
         const tick = () => {
           analyser.getByteTimeDomainData(dataArray);
           let sumSquares = 0;
-          for (let i = 0; i < dataArray.length; i++) {
+          for (let i = 0; i < dataArray.length; i += 1) {
             const norm = (dataArray[i] - 128) / 128;
             sumSquares += norm * norm;
           }
@@ -105,42 +200,47 @@ export const VoiceAssistantPage: React.FC = () => {
 
     setMicConnected(false);
     if (isDemoMode) {
-      setStatusMessage(
-        'Demo Mode — microphone unavailable; tap stop to view a sample walkthrough transcript.'
-      );
+      setCustomStatusMessage(t.voice.demoBanner);
       simIntervalRef.current = window.setInterval(() => {
         setAudioLevel(0.28 + Math.random() * 0.48);
       }, 180);
     } else {
       setBloomState('idle');
       setLiveFallbackVisible(true);
-      setStatusMessage(
-        'Microphone access is unavailable on this device. Retry microphone access or continue with text.'
-      );
+      setCustomStatusMessage(t.voice.micUnavailableFallback);
     }
   };
 
   const handleToggleMic = async () => {
     if (bloomState === 'listening') {
-      stopAudioEngine();
-
       if (isDemoMode) {
+        stopAudioEngine();
         setBloomState('processing');
-        setStatusMessage('Preparing a sample demo transcript...');
+        setCustomStatusMessage(t.voice.processingPrompt);
         const locale = LANGUAGE_TO_SARVAM_LOCALE[language];
         const result = await sarvamClient.transcribeSpeech({ locale });
         window.setTimeout(() => {
           setTranscript(result.transcript);
-          setDraft((prev) => ({ ...prev, issueText: result.transcript }));
+          if (privacy.keepVoiceTranscripts) {
+            setDraft((prev) => ({
+              ...prev,
+              issueText: result.transcript,
+              issueTextFromVoice: true,
+            }));
+          }
           setBloomState('completed');
-          setStatusMessage('Demo Mode sample transcript ready for review.');
+          setCustomStatusMessage(t.voice.completedPrompt);
         }, accessibility.reducedMotion ? 350 : 800);
       } else {
-        setBloomState('idle');
-        setLiveFallbackVisible(true);
-        setStatusMessage(
-          'Live voice transcription is not available yet. Please type your issue on Home or continue to Evidence.'
-        );
+        const rec = recorderRef.current;
+        if (rec && rec.state !== 'inactive') {
+          rec.stop();
+        } else {
+          stopAudioEngine();
+          setBloomState('idle');
+          setLiveFallbackVisible(true);
+          setCustomStatusMessage(t.voice.micUnavailableFallback);
+        }
       }
     } else {
       await startListening();
@@ -148,24 +248,31 @@ export const VoiceAssistantPage: React.FC = () => {
   };
 
   const handleRetryVoice = () => {
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.onstop = null;
+      recorderRef.current.stop();
+    }
     stopAudioEngine();
     setTranscript('');
+    setVoiceError(null);
     setLiveFallbackVisible(false);
     setBloomState('idle');
     setAudioLevel(0.24);
-    setStatusMessage(
-      isDemoMode
-        ? 'Tap the microphone to try a sample voice walkthrough.'
-        : 'Tap the microphone to check audio input, or switch to text to describe your issue.'
-    );
+    setCustomStatusMessage(null);
   };
 
-  const stateLabelMap: Record<AuroraBloomState, string> = {
-    idle: 'Ready to listen',
-    listening: 'Listening',
-    processing: 'Processing your request',
-    speaking: 'Speaking',
-    completed: 'Ready for review',
+  const handleContinueToIntake = () => {
+    const cleaned = transcript.trim();
+    if (cleaned && privacy.keepVoiceTranscripts) {
+      setDraft((prev) => ({ ...prev, issueText: cleaned, issueTextFromVoice: true }));
+    }
+    setTranscript('');
+    navigate('/app/intake', {
+      state: {
+        initialText: cleaned || undefined,
+        mode: cleaned ? 'voice' : 'text',
+      },
+    });
   };
 
   const promptByState: Record<AuroraBloomState, string> = {
@@ -173,7 +280,7 @@ export const VoiceAssistantPage: React.FC = () => {
     listening: copy.voice.listeningPrompt,
     processing: copy.voice.processingPrompt,
     speaking: copy.voice.speakingPrompt,
-    completed: 'Ready for review.',
+    completed: t.voice.completedPrompt,
   };
 
   return (
@@ -181,59 +288,40 @@ export const VoiceAssistantPage: React.FC = () => {
       {/* Subtle Midnight Radial Glow */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[520px] max-w-[100vw] h-[520px] rounded-full opacity-40 blur-3xl"
-        style={{
-          background:
-            'radial-gradient(circle, rgba(104,80,197,0.55) 0%, rgba(197,181,255,0.2) 45%, rgba(23,18,38,0) 72%)',
-        }}
+        className="pointer-events-none absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[520px] max-w-[100vw] h-[520px] rounded-full opacity-40 blur-3xl bg-radial from-[#6850C5]/55 via-[#C5B5FF]/20 to-transparent"
       />
 
       {/* Top Bar */}
-      <header className="relative z-10 max-w-4xl w-full mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4 pt-safe">
+      <header className="relative z-20 max-w-4xl w-full mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4 pt-safe">
         <Link
           to="/app"
-          aria-label="Back to workspace home"
+          aria-label={t.nav.backToHome}
           className="min-h-[44px] min-w-[44px] -ml-1 px-2 sm:px-2.5 rounded-xl inline-flex items-center justify-center sm:justify-start gap-2 text-sm text-[#C5B5FF] hover:text-white hover:bg-white/8 transition-colors shrink-0"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span className="hidden sm:inline">Home</span>
+          <span className="hidden sm:inline">{t.nav.home}</span>
         </Link>
 
         <BrandLogo variant="compact" theme="midnight" size="sm" />
 
-        {/* Language Indicator Switcher */}
-        <div
-          role="group"
-          aria-label="Voice language selector"
-          className="flex items-center gap-0.5 sm:gap-1 p-1 rounded-xl bg-white/8 border border-white/10 shrink-0"
-        >
-          {LANGUAGE_OPTIONS.map((opt) => (
-            <button
-              key={opt.code}
-              type="button"
-              aria-pressed={language === opt.code}
-              onClick={() => setLanguage(opt.code)}
-              className={cn(
-                'min-h-[36px] px-1.5 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
-                language === opt.code
-                  ? 'bg-[#6850C5] text-white'
-                  : 'text-[#C5B5FF]/80 hover:text-white'
-              )}
-            >
-              {opt.code === 'en' ? 'EN' : opt.nativeName}
-            </button>
-          ))}
-        </div>
+        <LanguageSelector
+          value={language}
+          onChange={setLanguage}
+          variant="compact"
+          surface="midnight"
+          align="right"
+          testId="voice-language-selector"
+        />
       </header>
 
       {/* Center Immersive Aurora Bloom Stage */}
       <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-6 max-w-2xl w-full mx-auto text-center">
         <p className="text-xs font-medium text-[#C5B5FF]/90">
-          {activeLanguageLabel} · {stateLabelMap[bloomState]}
+          {activeLanguageLabel} · {t.voice.states[bloomState]}
           {micConnected
-            ? ' · Microphone active'
+            ? ' · Mic'
             : isDemoMode
-              ? ' · Demo Mode'
+              ? ` · ${t.nav.demoMode}`
               : ''}
         </p>
 
@@ -259,17 +347,23 @@ export const VoiceAssistantPage: React.FC = () => {
           {statusMessage}
         </p>
 
-        {/* Demo Mode Sample Transcript Card */}
-        {isDemoMode && transcript && (
+        {/* Editable Transcript Card (Live & Demo Mode) */}
+        {transcript && (
           <div className="mt-5 w-full rounded-2xl bg-white/8 border border-white/14 p-5 text-left space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#C5B5FF]">
               <span className="flex items-center gap-1.5 font-medium">
                 <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Sample transcript</span>
+                <span>{t.voice.completedPrompt}</span>
               </span>
-              <span className="text-[#C5B5FF]/75">Demo Mode</span>
+              {isDemoMode && <span className="text-[#C5B5FF]/75">{t.nav.demoMode}</span>}
             </div>
-            <p className="text-sm sm:text-[15px] leading-relaxed text-white/95">“{transcript}”</p>
+            <textarea
+              aria-label={t.voice.completedPrompt}
+              rows={3}
+              value={transcript}
+              onChange={(e) => setTranscript(e.target.value)}
+              className="w-full rounded-xl bg-white/10 border border-white/15 px-3.5 py-2.5 text-base sm:text-[15px] text-white placeholder:text-white/50 focus:outline-none focus:border-[#C5B5FF]"
+            />
             <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
               <Button
                 type="button"
@@ -278,28 +372,27 @@ export const VoiceAssistantPage: React.FC = () => {
                 onClick={handleRetryVoice}
               >
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Try Again</span>
+                <span>{t.voice.retryRecording}</span>
               </Button>
               <Button
                 type="button"
                 size="sm"
                 variant="primary"
-                onClick={() => navigate('/app/evidence')}
+                onClick={handleContinueToIntake}
               >
-                <span>Add Evidence &amp; Continue</span>
+                <span>{t.voice.continueToIntake}</span>
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
               </Button>
             </div>
           </div>
         )}
 
-        {/* Live Mode Honest Text Fallback */}
-        {!isDemoMode && liveFallbackVisible && (
+        {/* Live Mode Calm Error / Text Fallback */}
+        {!isDemoMode && !transcript && liveFallbackVisible && (
           <div className="mt-5 w-full rounded-2xl bg-white/8 border border-white/14 p-5 text-left space-y-3">
-            <p className="text-xs font-medium text-[#C5B5FF]">Continue with text</p>
+            <p className="text-xs font-medium text-[#C5B5FF]">{t.voice.useTextInstead}</p>
             <p className="text-sm leading-relaxed text-white/85">
-              Voice-to-text transcription is coming soon for live accounts. You can retry microphone
-              access, describe your issue in writing, or attach receipts right away.
+              {voiceError || t.voice.micUnavailableFallback}
             </p>
             <div className="pt-1 flex flex-wrap justify-end gap-2">
               <Button
@@ -309,23 +402,15 @@ export const VoiceAssistantPage: React.FC = () => {
                 onClick={() => void startListening()}
               >
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Retry Mic</span>
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outlineDark"
-                onClick={() => navigate('/app')}
-              >
-                Write Issue on Home
+                <span>{t.voice.retryRecording}</span>
               </Button>
               <Button
                 type="button"
                 size="sm"
                 variant="primary"
-                onClick={() => navigate('/app/evidence')}
+                onClick={() => navigate('/app/intake', { state: { mode: 'text' } })}
               >
-                <span>Add Evidence</span>
+                <span>{t.voice.useTextInstead}</span>
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
               </Button>
             </div>
@@ -342,20 +427,21 @@ export const VoiceAssistantPage: React.FC = () => {
             size="md"
             onClick={() => {
               stopAudioEngine();
-              navigate('/app');
+              navigate('/app/intake', { state: { mode: 'text' } });
             }}
             className="w-full px-3 sm:px-5 text-xs sm:text-sm"
           >
             <Keyboard className="w-4 h-4 shrink-0" />
-            <span className="truncate">{copy.voice.switchToText}</span>
+            <span className="truncate">{t.voice.useTextInstead}</span>
           </Button>
 
           <button
             type="button"
+            disabled={bloomState === 'processing'}
             onClick={handleToggleMic}
-            aria-label={bloomState === 'listening' ? 'Stop listening' : 'Start listening'}
+            aria-label={bloomState === 'listening' ? t.voice.tapToStop : t.voice.tapToSpeak}
             className={cn(
-              'w-16 h-16 rounded-full flex items-center justify-center transition-all shadow-[0_0_32px_rgba(104,80,197,0.5)] cursor-pointer active:scale-95 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#C5B5FF]',
+              'w-16 h-16 rounded-full flex items-center justify-center transition-all shadow-[0_0_32px_rgba(104,80,197,0.5)] cursor-pointer active:scale-95 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#C5B5FF] disabled:opacity-60',
               bloomState === 'listening'
                 ? 'bg-[#C5B5FF] text-[#171226]'
                 : 'bg-[#6850C5] text-white hover:bg-[#7A62D6]'
@@ -374,11 +460,11 @@ export const VoiceAssistantPage: React.FC = () => {
             size="md"
             onClick={() => {
               stopAudioEngine();
-              navigate('/app/evidence');
+              handleContinueToIntake();
             }}
             className="w-full px-3 sm:px-5 text-xs sm:text-sm"
           >
-            <span className="truncate">Evidence</span>
+            <span className="truncate">{t.nav.guidedIntake}</span>
             <ArrowRight className="w-4 h-4 shrink-0" />
           </Button>
         </div>

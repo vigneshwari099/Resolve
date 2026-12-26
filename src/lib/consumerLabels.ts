@@ -10,6 +10,7 @@ const LIFECYCLE_LABELS: Record<string, string> = {
   escalated: 'Escalated',
   user_confirmed_resolution: 'Resolution confirmed by you',
   independently_verified_resolution: 'Verified resolution',
+  archived_duplicate: 'Archived duplicate',
   closed: 'Closed',
 };
 

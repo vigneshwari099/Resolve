@@ -1,4 +1,6 @@
-export type CaseStatus = 'Action Needed' | 'In Progress' | 'Escalated' | 'Resolved';
+import type { PersistedIntakeSummary } from '@/src/types/grievanceIntake';
+
+export type CaseStatus = 'Action Needed' | 'In Progress' | 'Escalated' | 'Resolved' | 'Archived';
 
 export interface TimelineEntry {
   id: string;
@@ -25,6 +27,8 @@ export interface EvidenceItem {
   sizeBytes?: number;
   mimeType?: string;
   sha256Hex?: string;
+  lockedByApprovalId?: string | null;
+  userNote?: string;
 }
 
 export interface GrievanceCase {
@@ -40,6 +44,9 @@ export interface GrievanceCase {
   latestComplaintVersion?: number;
   latestApprovedVersion?: number | null;
   latestApprovalId?: string | null;
+  archivedAt?: string | null;
+  archiveReason?: 'duplicate_draft' | null;
+  duplicateOfCaseId?: string | null;
   createdAt: string;
   updatedAt: string;
   nextDeadline: string;
@@ -47,6 +54,7 @@ export interface GrievanceCase {
   authority: string;
   evidence: EvidenceItem[];
   timeline: TimelineEntry[];
+  structuredIntake?: PersistedIntakeSummary | null;
   isSyntheticDemo: boolean;
 }
 
@@ -454,7 +462,7 @@ export const LAB_SYNTHETIC_BENCHMARKS: PlannedPerformanceTarget[] = [
   },
   {
     module: 'Voice generation (Bulbul v3)',
-    locale: 'English, Tamil, Hindi',
+    locale: 'English + 10 Indian languages (11 locales)',
     metricType: 'Listening Quality (MOS)',
     targetLatencyMs: '410 ms (planned)',
     targetQualityLabel: 'Target MOS 4.4 / 5.0',

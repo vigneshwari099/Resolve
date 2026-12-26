@@ -2,14 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, Circle, Info, Loader2 } from 'lucide-react';
 import { AuroraBloom } from '@/src/components/AuroraBloom';
-import { Button } from '@/src/components/ui/button';
+import { Button, buttonVariants } from '@/src/components/ui/button';
 import { useApp } from '@/src/context/AppContext';
+import { getTranslations } from '@/src/i18n/translations';
 import { sarvamClient, type SarvamWorkflowStage } from '@/src/services/sarvam';
 import { cn } from '@/src/lib/utils';
 
 export const ProcessingPage: React.FC = () => {
   const navigate = useNavigate();
-  const { accessibility, draft, isDemoMode, resolvedTheme } = useApp();
+  const { language, accessibility, draft, isDemoMode, resolvedTheme } = useApp();
+  const t = getTranslations(language);
   const [stages, setStages] = useState<SarvamWorkflowStage[]>(() =>
     sarvamClient.getWorkflowStages()
   );
@@ -61,9 +63,7 @@ export const ProcessingPage: React.FC = () => {
             {draft.evidenceFiles.length === 1 ? '' : 's'} attached
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[#171226] dark:text-white">
-            {stagesComplete
-              ? 'Your case summary is ready to review'
-              : 'Organizing your evidence and timelines'}
+            {stagesComplete ? t.workflow.processingDoneTitle : t.workflow.processingTitle}
           </h1>
           <p className="text-sm text-[#827992] dark:text-[#B4ABC7] max-w-lg mx-auto">
             {stagesComplete
@@ -134,10 +134,11 @@ export const ProcessingPage: React.FC = () => {
       {/* Actions */}
       <div className="flex flex-col-reverse sm:flex-row items-center justify-between gap-3">
         <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto">
-          <Link to="/app/evidence" className="w-full sm:w-auto">
-            <Button variant="secondary" size="md" className="w-full sm:w-auto">
-              Edit Evidence
-            </Button>
+          <Link
+            to="/app/evidence"
+            className={cn(buttonVariants({ variant: 'secondary', size: 'md' }), 'w-full sm:w-auto')}
+          >
+            {t.nav.backToEvidence}
           </Link>
           {stagesComplete && (
             <Button
@@ -159,7 +160,7 @@ export const ProcessingPage: React.FC = () => {
           onClick={() => navigate('/app/investigation')}
           className="w-full sm:w-auto"
         >
-          <span>View Case Summary</span>
+          <span>{t.workflow.viewSummaryBtn}</span>
           <ArrowRight className="w-4 h-4" />
         </Button>
       </div>

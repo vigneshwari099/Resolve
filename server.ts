@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import fs from 'fs';
 import multer from 'multer';
@@ -26,7 +27,27 @@ import { classifyGrievanceWithSarvam, DEFAULT_LLM_MODEL } from './server/sarvam/
 import { DEFAULT_STT_MODEL, MAX_STT_AUDIO_BYTES, transcribeSarvamSpeech } from './server/sarvam/stt.ts';
 import { DEFAULT_TRANSLATE_MODEL, translateWithSarvam } from './server/sarvam/translate.ts';
 import { DEFAULT_TTS_MODEL, synthesizeSarvamSpeech } from './server/sarvam/tts.ts';
-import type { SarvamConnectivityReport, SarvamLocaleCode } from './server/sarvam/types.ts';
+import { runSarvamIntakeTurn } from './server/sarvam/intake.ts';
+import { structureEvidenceFromOcrWithSarvam } from './server/sarvam/evidenceExtraction.ts';
+import {
+  generateComplaintDraftWithSarvam,
+  translateComplaintDraftWithSarvam,
+} from './server/sarvam/complaintDrafting.ts';
+import {
+  SUPPORTED_SARVAM_LOCALES,
+  type SarvamConnectivityReport,
+  type SarvamLocaleCode,
+} from './server/sarvam/types.ts';
+import {
+  createInitialIntakeRecord,
+  isValidGrievanceCategory,
+  isValidIntakeLanguage,
+  type IntakeFactKey,
+  type IntakeTurnRequestPayload,
+  type StructuredGrievanceRecord,
+} from './src/types/grievanceIntake.ts';
+import { isValidAppLanguage, type AppLanguage } from './src/i18n/languages.ts';
+import type { GenerateComplaintRequestPayload } from './src/types/evidenceComplaint.ts';
 
 dotenv.config();
 
@@ -69,7 +90,11 @@ function saveSanitizedConnectivityReport(report: SarvamConnectivityReport): void
   }
 }
 
-function handleSarvamRouteError(res: express.Response, error: unknown): void {
+function handleSarvamRouteError(
+  res: express.Response,
+  error: unknown,
+  meta?: { correlationId?: string; operation?: string; defaultStage?: string }
+): void {
   if (error instanceof SarvamApiError) {
     const status =
       error.detail.httpStatus && error.detail.httpStatus >= 400 && error.detail.httpStatus < 600
@@ -81,6 +106,12 @@ function handleSarvamRouteError(res: express.Response, error: unknown): void {
             : 502;
     res.status(status).json({
       error: error.detail.code,
+      providerCode: error.detail.providerCode ?? error.detail.code,
+      stage: error.detail.stage ?? meta?.defaultStage ?? 'provider_request',
+      operation: meta?.operation ?? 'sarvam_request',
+      correlationId: meta?.correlationId ?? null,
+      ocrJobId: error.detail.jobId ?? null,
+      httpStatus: status,
       message: error.detail.safeMessage,
       endpoint: error.detail.endpoint,
       model: error.detail.model,
@@ -92,9 +123,25 @@ function handleSarvamRouteError(res: express.Response, error: unknown): void {
 
   res.status(502).json({
     error: 'SARVAM_REQUEST_FAILED',
+    providerCode: 'UNEXPECTED_ERROR',
+    stage: meta?.defaultStage ?? 'provider_request',
+    operation: meta?.operation ?? 'sarvam_request',
+    correlationId: meta?.correlationId ?? null,
+    httpStatus: 502,
+    retryable: true,
     message: 'Unable to complete Sarvam AI request.',
   });
 }
+
+interface CachedOcrJobEntry {
+  ownerUid: string;
+  jobId: string;
+  completedResult?: Awaited<ReturnType<typeof extractDocumentWithSarvam>>;
+  cachedAt: number;
+}
+
+const OCR_CACHE_TTL_MS = 15 * 60 * 1000;
+const MAX_OCR_CACHE_ENTRIES = 150;
 
 export function createApiApp(options?: {
   tokenVerifier?: TokenVerifier;
@@ -104,12 +151,36 @@ export function createApiApp(options?: {
   app.set('trust proxy', 1);
 
   let latestConnectivityReport: SarvamConnectivityReport | null = readSavedConnectivityReport();
+  const ocrJobCache = new Map<string, CachedOcrJobEntry>();
+
+  const pruneOcrCache = () => {
+    const now = Date.now();
+    for (const [k, entry] of ocrJobCache.entries()) {
+      if (now - entry.cachedAt > OCR_CACHE_TTL_MS) {
+        ocrJobCache.delete(k);
+      }
+    }
+    while (ocrJobCache.size > MAX_OCR_CACHE_ENTRIES) {
+      const oldestKey = ocrJobCache.keys().next().value;
+      if (!oldestKey) break;
+      ocrJobCache.delete(oldestKey);
+    }
+  };
 
   // Strict JSON body limit and bounded request timeout for API endpoints
   app.use('/api', (req, res, next) => {
-    const isLongRunningSarvam =
-      req.path === '/sarvam/connectivity-test' || req.path === '/sarvam/document/extract';
-    return requestTimeout(isLongRunningSarvam ? 60_000 : 20_000)(req, res, next);
+    const timeoutMs =
+      req.path === '/evidence/extract'
+        ? 90_000
+        : req.path === '/sarvam/connectivity-test' ||
+            req.path === '/sarvam/document/extract' ||
+            req.path === '/complaints/generate' ||
+            req.path === '/complaints/translate'
+          ? 60_000
+          : req.path === '/intake/turn'
+            ? 32_000
+            : 20_000;
+    return requestTimeout(timeoutMs)(req, res, next);
   });
   app.use('/api', express.json({ limit: '1mb' }));
 
@@ -126,10 +197,21 @@ export function createApiApp(options?: {
 
   const paidAiRateLimit = createRateLimiter({
     windowMs: 60_000,
-    maxRequests: 12,
+    maxRequests: 24,
     keyResolver: (req) => {
       const authReq = req as AuthenticatedRequest;
       return authReq.authUser?.uid ? `ai:uid:${authReq.authUser.uid}` : `ai:ip:${req.ip || 'unknown'}`;
+    },
+  });
+
+  const intakeTurnRateLimit = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 24,
+    keyResolver: (req) => {
+      const authReq = req as AuthenticatedRequest;
+      return authReq.authUser?.uid
+        ? `intake:uid:${authReq.authUser.uid}`
+        : `intake:ip:${req.ip || 'unknown'}`;
     },
   });
 
@@ -189,7 +271,7 @@ export function createApiApp(options?: {
               status: defaultStatus,
               model: DEFAULT_TTS_MODEL,
               endpoint: '/text-to-speech',
-              supportedLanguages: ['en-IN', 'ta-IN', 'hi-IN'],
+              supportedLanguages: [...SUPPORTED_SARVAM_LOCALES],
               lastTestedAt: null,
               avgLatencyMs: null,
               usage: null,
@@ -201,7 +283,7 @@ export function createApiApp(options?: {
               status: defaultStatus,
               model: DEFAULT_STT_MODEL,
               endpoint: '/speech-to-text',
-              supportedLanguages: ['en-IN', 'ta-IN', 'hi-IN'],
+              supportedLanguages: [...SUPPORTED_SARVAM_LOCALES],
               lastTestedAt: null,
               avgLatencyMs: null,
               usage: null,
@@ -213,7 +295,7 @@ export function createApiApp(options?: {
               status: defaultStatus,
               model: DEFAULT_LLM_MODEL,
               endpoint: '/v2/chat/completions',
-              supportedLanguages: ['en-IN', 'ta-IN', 'hi-IN'],
+              supportedLanguages: [...SUPPORTED_SARVAM_LOCALES],
               lastTestedAt: null,
               avgLatencyMs: null,
               usage: null,
@@ -225,7 +307,7 @@ export function createApiApp(options?: {
               status: defaultStatus,
               model: DEFAULT_TRANSLATE_MODEL,
               endpoint: '/translate',
-              supportedLanguages: ['en-IN', 'ta-IN', 'hi-IN'],
+              supportedLanguages: [...SUPPORTED_SARVAM_LOCALES],
               lastTestedAt: null,
               avgLatencyMs: null,
               usage: null,
@@ -237,7 +319,7 @@ export function createApiApp(options?: {
               status: defaultStatus,
               model: DEFAULT_DOCUMENT_MODEL,
               endpoint: '/doc-ai/v1/job/parse',
-              supportedLanguages: ['en-IN', 'ta-IN', 'hi-IN'],
+              supportedLanguages: [...SUPPORTED_SARVAM_LOCALES],
               lastTestedAt: null,
               avgLatencyMs: null,
               usage: null,
@@ -383,6 +465,364 @@ export function createApiApp(options?: {
     }
   );
 
+  // Phase 3B / 3B.1: Authenticated Evidence Document OCR + Structured Extraction (memory-only, zero cloud file storage)
+  app.post(
+    '/api/evidence/extract',
+    requireVerifiedAuth,
+    paidAiRateLimit,
+    transientEvidenceUpload.single('file'),
+    async (req: AuthenticatedRequest, res) => {
+      const correlationId = `ev_${crypto.randomBytes(6).toString('hex')}`;
+      const uid = req.authUser?.uid;
+      const file = req.file;
+      if (!uid) {
+        res.status(401).json({
+          error: 'MISSING_AUTH_TOKEN',
+          providerCode: 'MISSING_AUTH_TOKEN',
+          stage: 'auth_verify',
+          operation: 'evidence_extract',
+          correlationId,
+          httpStatus: 401,
+          retryable: false,
+          message: 'Verified authentication is required to process supporting evidence.',
+        });
+        return;
+      }
+      if (!file) {
+        res.status(400).json({
+          error: 'MISSING_FILE',
+          providerCode: 'MISSING_FILE',
+          stage: 'file_upload_parse',
+          operation: 'evidence_extract',
+          correlationId,
+          httpStatus: 400,
+          retryable: false,
+          message: 'Please attach a PDF, JPG, or PNG evidence document (max 5 MB).',
+        });
+        return;
+      }
+
+      const consent =
+        req.body?.consentToSarvamTransmission === 'true' ||
+        req.body?.consentToSarvamTransmission === true;
+
+      const validation = validateTransientEvidence({
+        buffer: file.buffer,
+        declaredMimeType: file.mimetype,
+        originalName: file.originalname,
+        consentToSarvamTransmission: consent,
+      });
+
+      if (!validation.ok) {
+        file.buffer = Buffer.alloc(0);
+        res.status(validation.statusCode).json({
+          error: validation.error,
+          providerCode: validation.error,
+          stage: 'file_validate',
+          operation: 'evidence_extract',
+          correlationId,
+          httpStatus: validation.statusCode,
+          retryable: false,
+          message: validation.message,
+        });
+        return;
+      }
+
+      if (validation.metadata.mimeType === 'image/webp') {
+        file.buffer = Buffer.alloc(0);
+        res.status(415).json({
+          error: 'UNSUPPORTED_OCR_FORMAT',
+          providerCode: 'UNSUPPORTED_OCR_FORMAT',
+          stage: 'file_validate',
+          operation: 'evidence_extract',
+          correlationId,
+          httpStatus: 415,
+          retryable: false,
+          message:
+            'Sarvam Document AI supports PDF, JPG, and PNG files. Please convert WebP images to PNG or JPG and retry.',
+        });
+        return;
+      }
+
+      const caseId =
+        typeof req.body?.caseId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(req.body.caseId)
+          ? req.body.caseId
+          : null;
+      const languageCode = (req.body?.languageCode || 'en-IN') as SarvamLocaleCode;
+      const rawIdempotencyKey =
+        typeof req.body?.idempotencyKey === 'string' &&
+        /^[a-zA-Z0-9_-]{8,128}$/.test(req.body.idempotencyKey.trim())
+          ? req.body.idempotencyKey.trim()
+          : `${validation.metadata.fileSha256.slice(0, 32)}_${languageCode.replace(/[^a-zA-Z0-9]/g, '')}`;
+      const requestedExistingJobId =
+        typeof req.body?.existingOcrJobId === 'string' &&
+        /^[a-zA-Z0-9_-]{8,128}$/.test(req.body.existingOcrJobId.trim())
+          ? req.body.existingOcrJobId.trim()
+          : null;
+
+      pruneOcrCache();
+      const digestCacheKey = `${uid}:${validation.metadata.fileSha256}:${languageCode}`;
+      const cachedByDigest = ocrJobCache.get(digestCacheKey);
+      const cachedByJobId = requestedExistingJobId
+        ? ocrJobCache.get(`${uid}:job:${requestedExistingJobId}`)
+        : undefined;
+
+      let reusedCompletedOcrJob = false;
+
+      try {
+        let ocrResult: Awaited<ReturnType<typeof extractDocumentWithSarvam>>;
+
+        if (cachedByDigest?.completedResult) {
+          ocrResult = cachedByDigest.completedResult;
+          reusedCompletedOcrJob = true;
+        } else if (cachedByJobId?.completedResult) {
+          ocrResult = cachedByJobId.completedResult;
+          reusedCompletedOcrJob = true;
+        } else {
+          // Only resume a Sarvam job ID that was originally created by this same authenticated user
+          const ownerVerifiedJobId =
+            cachedByJobId && cachedByJobId.ownerUid === uid ? cachedByJobId.jobId : undefined;
+
+          ocrResult = await extractDocumentWithSarvam(
+            {
+              fileBuffer: file.buffer,
+              fileName: validation.metadata.sanitizedName,
+              mimeType: validation.metadata.mimeType,
+              languageCode,
+              outputFormat: 'md',
+              idempotencyKey: rawIdempotencyKey,
+              existingJobId: ownerVerifiedJobId,
+            },
+            { fetchImpl: options?.sarvamFetchImpl }
+          );
+
+          const cacheEntry: CachedOcrJobEntry = {
+            ownerUid: uid,
+            jobId: ocrResult.jobId,
+            completedResult: ocrResult,
+            cachedAt: Date.now(),
+          };
+          ocrJobCache.set(digestCacheKey, cacheEntry);
+          ocrJobCache.set(`${uid}:job:${ocrResult.jobId}`, cacheEntry);
+        }
+
+        const structuredExtraction = await structureEvidenceFromOcrWithSarvam(
+          {
+            uid,
+            rawOcrText: ocrResult.extractedText ?? ocrResult.extractedTextPreview,
+            documentName: validation.metadata.sanitizedName,
+            documentLanguage: languageCode,
+            ocrModel: ocrResult.model,
+            jobState: ocrResult.jobState,
+            pageCount: ocrResult.usage.pagesProcessed,
+          },
+          { fetchImpl: options?.sarvamFetchImpl }
+        );
+
+        safeServerLog('info', 'phase3b_evidence_extract_completed', {
+          correlationId,
+          uid,
+          hasCaseId: Boolean(caseId),
+          mimeType: validation.metadata.mimeType,
+          sizeBytes: validation.metadata.sizeBytes,
+          ocrModel: ocrResult.model,
+          extractionModel: structuredExtraction.extractionModel,
+          jobState: ocrResult.jobState,
+          extractedChars: ocrResult.extractedLength,
+          reusedCompletedOcrJob,
+          latencyMs: ocrResult.latencyMs,
+        });
+
+        res.status(200).json({
+          correlationId,
+          ownerUid: uid,
+          caseId,
+          reusedCompletedOcrJob,
+          fileMetadata: {
+            ...validation.metadata,
+            sha256Hex: validation.metadata.fileSha256,
+          },
+          ocrMeta: {
+            jobId: ocrResult.jobId,
+            model: ocrResult.model,
+            jobState: ocrResult.jobState,
+            pagesProcessed: ocrResult.usage.pagesProcessed ?? 1,
+            latencyMs: ocrResult.latencyMs,
+          },
+          structuredExtraction,
+          persistedToCloud: false,
+          storageNotice:
+            'Original file was processed in memory only and stays on your device. Verified metadata can be saved to Cloud Firestore.',
+        });
+      } catch (error) {
+        if (error instanceof SarvamApiError && error.detail.jobId) {
+          // Record pending job ID for this owner so retry can resume polling without creating a duplicate job
+          ocrJobCache.set(`${uid}:job:${error.detail.jobId}`, {
+            ownerUid: uid,
+            jobId: error.detail.jobId,
+            cachedAt: Date.now(),
+          });
+        }
+        safeServerLog('warn', 'phase3b_evidence_extract_failed', {
+          correlationId,
+          uid,
+          stage: error instanceof SarvamApiError ? error.detail.stage : 'unexpected',
+          code: error instanceof SarvamApiError ? error.detail.code : 'SARVAM_REQUEST_FAILED',
+          httpStatus: error instanceof SarvamApiError ? error.detail.httpStatus : 502,
+        });
+        handleSarvamRouteError(res, error, {
+          correlationId,
+          operation: 'evidence_extract',
+          defaultStage: 'doc_ai_extract',
+        });
+      } finally {
+        file.buffer = Buffer.alloc(0);
+      }
+    }
+  );
+
+  // Phase 3B: Authenticated Sarvam Complaint Drafting (all 4 grievance categories, zero hallucination)
+  app.post(
+    '/api/complaints/generate',
+    requireVerifiedAuth,
+    paidAiRateLimit,
+    async (req: AuthenticatedRequest, res) => {
+      const uid = req.authUser?.uid;
+      if (!uid) {
+        res.status(401).json({
+          error: 'MISSING_AUTH_TOKEN',
+          message: 'Verified authentication is required to generate a complaint draft.',
+        });
+        return;
+      }
+
+      const body = req.body as Partial<GenerateComplaintRequestPayload> | undefined;
+      if (!body || typeof body !== 'object') {
+        res.status(400).json({
+          error: 'INVALID_REQUEST',
+          message: 'Please provide case details to generate a complaint draft.',
+        });
+        return;
+      }
+
+      const category = isValidGrievanceCategory(body.category)
+        ? body.category
+        : 'Consumer Dispute';
+      const language: AppLanguage = isValidAppLanguage(body.language) ? body.language : 'en';
+      const summary = typeof body.summary === 'string' ? body.summary.trim() : '';
+      const merchant = typeof body.merchant === 'string' ? body.merchant.trim() : '';
+
+      if (!summary && !merchant) {
+        res.status(400).json({
+          error: 'INSUFFICIENT_CASE_DETAILS',
+          message: 'Provide at least a merchant name or grievance summary before drafting a complaint.',
+        });
+        return;
+      }
+
+      try {
+        const draft = await generateComplaintDraftWithSarvam(
+          {
+            uid,
+            request: {
+              caseId:
+                typeof body.caseId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(body.caseId)
+                  ? body.caseId
+                  : 'draft_case',
+              category,
+              language,
+              draftKind:
+                body.draftKind === 'follow_up' || body.draftKind === 'escalation'
+                  ? body.draftKind
+                  : 'initial',
+              complainantName:
+                typeof body.complainantName === 'string' ? body.complainantName.slice(0, 120) : 'Consumer',
+              merchant: merchant.slice(0, 160),
+              disputedAmountPaise:
+                typeof body.disputedAmountPaise === 'number' && Number.isFinite(body.disputedAmountPaise)
+                  ? Math.max(0, Math.min(1_000_000_000, Math.round(body.disputedAmountPaise)))
+                  : 0,
+              authority: typeof body.authority === 'string' ? body.authority.slice(0, 240) : undefined,
+              summary: summary.slice(0, 3000),
+              confirmedFacts:
+                body.confirmedFacts && typeof body.confirmedFacts === 'object' && !Array.isArray(body.confirmedFacts)
+                  ? body.confirmedFacts
+                  : {},
+              reviewedEvidence: Array.isArray(body.reviewedEvidence)
+                ? body.reviewedEvidence.slice(0, 5)
+                : [],
+              missingInformation: Array.isArray(body.missingInformation)
+                ? body.missingInformation.filter((m): m is string => typeof m === 'string').slice(0, 10)
+                : [],
+            },
+          },
+          { fetchImpl: options?.sarvamFetchImpl }
+        );
+        res.status(200).json(draft);
+      } catch (error) {
+        handleSarvamRouteError(res, error);
+      }
+    }
+  );
+
+  // Phase 3B: Authenticated Multilingual Complaint Translation via Sarvam Mayura (entity-preserving)
+  app.post(
+    '/api/complaints/translate',
+    requireVerifiedAuth,
+    paidAiRateLimit,
+    async (req: AuthenticatedRequest, res) => {
+      const uid = req.authUser?.uid;
+      if (!uid) {
+        res.status(401).json({
+          error: 'MISSING_AUTH_TOKEN',
+          message: 'Verified authentication is required to translate a complaint draft.',
+        });
+        return;
+      }
+
+      const recipient = typeof req.body?.recipient === 'string' ? req.body.recipient.trim() : '';
+      const subject = typeof req.body?.subject === 'string' ? req.body.subject.trim() : '';
+      const bodyText = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
+      const sourceLanguage: AppLanguage = isValidAppLanguage(req.body?.sourceLanguage)
+        ? req.body.sourceLanguage
+        : 'en';
+      const targetLanguage: AppLanguage = isValidAppLanguage(req.body?.targetLanguage)
+        ? req.body.targetLanguage
+        : 'en';
+      const preserveEntities = Array.isArray(req.body?.preserveEntities)
+        ? req.body.preserveEntities
+            .filter((item: unknown): item is string => typeof item === 'string' && item.trim().length >= 2)
+            .slice(0, 20)
+        : [];
+
+      if (!subject && !bodyText) {
+        res.status(400).json({
+          error: 'INVALID_REQUEST',
+          message: 'Provide complaint text to translate.',
+        });
+        return;
+      }
+
+      try {
+        const result = await translateComplaintDraftWithSarvam(
+          {
+            uid,
+            recipient: recipient.slice(0, 240),
+            subject: subject.slice(0, 300),
+            body: bodyText.slice(0, 11_800),
+            sourceLanguage,
+            targetLanguage,
+            preserveEntities,
+          },
+          { fetchImpl: options?.sarvamFetchImpl }
+        );
+        res.status(200).json(result);
+      } catch (error) {
+        handleSarvamRouteError(res, error);
+      }
+    }
+  );
+
   // Sarvam LLM Structured Grievance Classification (authenticated)
   app.post(
     '/api/sarvam/classify',
@@ -501,6 +941,134 @@ export function createApiApp(options?: {
         handleSarvamRouteError(res, error);
       } finally {
         file.buffer = Buffer.alloc(0);
+      }
+    }
+  );
+
+  // Intelligent Multilingual Conversational Grievance Intake (authenticated, Sarvam 105B + Mayura)
+  app.post(
+    '/api/intake/turn',
+    requireVerifiedAuth,
+    intakeTurnRateLimit,
+    async (req: AuthenticatedRequest, res) => {
+      const uid = req.authUser?.uid;
+      if (!uid) {
+        res.status(401).json({
+          error: 'MISSING_AUTH_TOKEN',
+          message: 'Authentication is required for grievance intake.',
+        });
+        return;
+      }
+
+      const body = req.body as Partial<IntakeTurnRequestPayload> | undefined;
+      const userMessage = typeof body?.userMessage === 'string' ? body.userMessage.trim() : '';
+      if (!userMessage) {
+        res.status(400).json({
+          error: 'INVALID_REQUEST',
+          message: 'Please provide a message to continue your grievance intake.',
+        });
+        return;
+      }
+      if (userMessage.length > 2500) {
+        res.status(400).json({
+          error: 'PAYLOAD_TOO_LARGE',
+          message: 'Message exceeds the 2,500 character limit.',
+        });
+        return;
+      }
+
+      const preferredLanguage = isValidIntakeLanguage(body?.preferredLanguage)
+        ? body.preferredLanguage
+        : 'en';
+      const inputMode: 'voice' | 'text' = body?.inputMode === 'voice' ? 'voice' : 'text';
+
+      // Derive ownerUid strictly from verified Firebase Auth token — never trust client ownerUid
+      const incomingRecord = body?.currentRecord;
+      const baseRecord: StructuredGrievanceRecord = createInitialIntakeRecord({
+        ownerUid: uid,
+        preferredLanguage,
+        preselectedCategory: isValidGrievanceCategory(incomingRecord?.category)
+          ? incomingRecord.category
+          : null,
+        initialDescription:
+          typeof incomingRecord?.originalDescription === 'string' &&
+          incomingRecord.originalDescription.trim()
+            ? incomingRecord.originalDescription.slice(0, 2500)
+            : userMessage,
+        idempotencyKey:
+          typeof incomingRecord?.idempotencyKey === 'string' &&
+          /^[a-zA-Z0-9_-]{6,64}$/.test(incomingRecord.idempotencyKey)
+            ? incomingRecord.idempotencyKey
+            : undefined,
+      });
+
+      if (incomingRecord && typeof incomingRecord === 'object') {
+        if (
+          incomingRecord.userConfirmedFacts &&
+          typeof incomingRecord.userConfirmedFacts === 'object' &&
+          !Array.isArray(incomingRecord.userConfirmedFacts)
+        ) {
+          baseRecord.userConfirmedFacts = { ...incomingRecord.userConfirmedFacts };
+        }
+        if (
+          incomingRecord.aiExtractedFacts &&
+          typeof incomingRecord.aiExtractedFacts === 'object' &&
+          !Array.isArray(incomingRecord.aiExtractedFacts)
+        ) {
+          baseRecord.aiExtractedFacts = { ...incomingRecord.aiExtractedFacts };
+        }
+        if (Array.isArray(incomingRecord.askedFieldKeys)) {
+          baseRecord.askedFieldKeys = incomingRecord.askedFieldKeys
+            .filter((k): k is IntakeFactKey => typeof k === 'string')
+            .slice(0, 30);
+        }
+        if (typeof incomingRecord.translatedDescription === 'string') {
+          baseRecord.translatedDescription = incomingRecord.translatedDescription.slice(0, 2000);
+        }
+        if (typeof incomingRecord.subcategory === 'string') {
+          baseRecord.subcategory = incomingRecord.subcategory.slice(0, 120);
+        }
+      }
+
+      const conversationHistory = Array.isArray(body?.conversationHistory)
+        ? body.conversationHistory
+            .filter(
+              (turn): turn is { role: 'user' | 'assistant'; text: string } =>
+                Boolean(turn) &&
+                (turn.role === 'user' || turn.role === 'assistant') &&
+                typeof turn.text === 'string'
+            )
+            .slice(-12)
+            .map((turn) => ({
+              role: turn.role,
+              text: turn.text.slice(0, 1200),
+            }))
+        : [];
+
+      const userSkippedField =
+        typeof body?.userSkippedField === 'string'
+          ? (body.userSkippedField as IntakeFactKey)
+          : null;
+
+      try {
+        const result = await runSarvamIntakeTurn(
+          {
+            request: {
+              userMessage,
+              preferredLanguage,
+              inputMode,
+              currentRecord: baseRecord,
+              conversationHistory,
+              userSkippedField,
+            },
+            uid,
+          },
+          { fetchImpl: options?.sarvamFetchImpl }
+        );
+
+        res.status(200).json(result);
+      } catch (error) {
+        handleSarvamRouteError(res, error);
       }
     }
   );

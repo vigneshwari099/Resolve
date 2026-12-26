@@ -1,5 +1,10 @@
 import { SarvamApiError, sarvamFetchJson } from './client.ts';
-import type { SarvamConfig, SarvamSTTInput, SarvamSTTResult } from './types.ts';
+import {
+  SUPPORTED_SARVAM_LOCALES,
+  type SarvamConfig,
+  type SarvamSTTInput,
+  type SarvamSTTResult,
+} from './types.ts';
 
 export const DEFAULT_STT_MODEL = 'saaras:v3';
 const STT_ENDPOINT = '/speech-to-text';
@@ -71,11 +76,27 @@ export async function transcribeSarvamSpeech(
     });
   }
 
+  const requestedLang = input.languageCode || 'unknown';
+  if (
+    requestedLang !== 'unknown' &&
+    !SUPPORTED_SARVAM_LOCALES.includes(requestedLang)
+  ) {
+    throw new SarvamApiError({
+      code: 'SARVAM_INVALID_INPUT',
+      httpStatus: 400,
+      retryable: false,
+      endpoint: STT_ENDPOINT,
+      model,
+      latencyMs: 0,
+      safeMessage: `Unsupported language_code. Supported: ${SUPPORTED_SARVAM_LOCALES.join(', ')}, unknown.`,
+    });
+  }
+
   const form = new FormData();
   const blob = new Blob([new Uint8Array(input.audioBuffer)], { type: normalizedMime });
   form.append('file', blob, input.fileName || 'audio.wav');
   form.append('model', model);
-  form.append('language_code', input.languageCode || 'unknown');
+  form.append('language_code', requestedLang);
   if (input.mode && model.startsWith('saaras:')) {
     form.append('mode', input.mode);
   }

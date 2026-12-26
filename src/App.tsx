@@ -10,6 +10,7 @@ import { LoginPage } from '@/src/pages/LoginPage';
 import { VerifyEmailPage } from '@/src/pages/VerifyEmailPage';
 import { OnboardingPage } from '@/src/pages/OnboardingPage';
 import { HomePage } from '@/src/pages/HomePage';
+import { GrievanceIntakePage } from '@/src/pages/GrievanceIntakePage';
 import { VoiceAssistantPage } from '@/src/pages/VoiceAssistantPage';
 import { EvidenceUploadPage } from '@/src/pages/EvidenceUploadPage';
 import { ProcessingPage } from '@/src/pages/ProcessingPage';
@@ -58,6 +59,7 @@ export default function App() {
               {/* Screens 05, 07–15: Authenticated Responsive Workspace Shell */}
               <Route path="/app" element={<AppShell />}>
                 <Route index element={<HomePage />} />
+                <Route path="intake" element={<GrievanceIntakePage />} />
                 <Route path="evidence" element={<EvidenceUploadPage />} />
                 <Route path="processing" element={<ProcessingPage />} />
                 <Route path="investigation" element={<InvestigationResultsPage />} />

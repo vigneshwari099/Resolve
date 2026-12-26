@@ -4,6 +4,7 @@ import { AlertCircle, ArrowRight, Bell, CheckCheck, Clock } from 'lucide-react';
 import { Button } from '@/src/components/ui/button';
 import { StateCard } from '@/src/components/ui/StateCard';
 import { useApp } from '@/src/context/AppContext';
+import { getTranslations } from '@/src/i18n/translations';
 import { formatWorkspaceSyncCopy } from '@/src/lib/consumerLabels';
 import { cn } from '@/src/lib/utils';
 
@@ -11,6 +12,7 @@ type NotifFilter = 'All' | 'Unread' | 'Deadlines';
 
 export const NotificationsPage: React.FC = () => {
   const {
+    language,
     notifications,
     markNotificationRead,
     markAllNotificationsRead,
@@ -20,6 +22,7 @@ export const NotificationsPage: React.FC = () => {
     firestoreLoading,
     checkFirestoreReadiness,
   } = useApp();
+  const t = getTranslations(language);
   const [filter, setFilter] = useState<NotifFilter>('All');
 
   const syncCopy = formatWorkspaceSyncCopy(firestoreStatus, isDemoMode);
@@ -38,12 +41,10 @@ export const NotificationsPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-[#827992] dark:text-[#B4ABC7]">
-            {isDemoMode
-              ? `Demo Mode · Sample updates · ${unreadCount} unread`
-              : `Your case updates · ${unreadCount} unread`}
+            {isDemoMode ? `${t.nav.demoMode} · ${unreadCount}` : `${t.notifications.subtitle} · ${unreadCount}`}
           </p>
           <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[#171226] dark:text-white">
-            Notifications &amp; Updates
+            {t.notifications.title}
           </h1>
         </div>
 
@@ -56,7 +57,7 @@ export const NotificationsPage: React.FC = () => {
           className="self-start sm:self-auto"
         >
           <CheckCheck className="w-4 h-4" />
-          <span>Mark all read</span>
+          <span>{t.notifications.markAllRead}</span>
         </Button>
       </div>
 
@@ -108,13 +109,9 @@ export const NotificationsPage: React.FC = () => {
         <StateCard
           variant="empty"
           icon={<Bell className="w-5 h-5" aria-hidden="true" />}
-          title="You are all caught up"
-          description={
-            notifications.length === 0
-              ? 'No updates have arrived for your cases yet.'
-              : 'No updates match the selected filter.'
-          }
-          actionLabel={notifications.length > 0 ? 'Show all updates' : undefined}
+          title={t.notifications.emptyTitle}
+          description={t.notifications.emptyDescription}
+          actionLabel={notifications.length > 0 ? t.cases.tabs.all : undefined}
           onAction={notifications.length > 0 ? () => setFilter('All') : undefined}
         />
       ) : (

@@ -5,13 +5,14 @@ import { classifyGrievanceWithSarvam, DEFAULT_LLM_MODEL } from './llm.ts';
 import { transcribeSarvamSpeech, DEFAULT_STT_MODEL } from './stt.ts';
 import { translateWithSarvam, DEFAULT_TRANSLATE_MODEL } from './translate.ts';
 import { synthesizeSarvamSpeech, DEFAULT_TTS_MODEL } from './tts.ts';
-import type {
-  SarvamCapabilityStatus,
-  SarvamCapabilitySummary,
-  SarvamConfig,
-  SarvamConnectivityReport,
-  SarvamLocaleCode,
-  SarvamProbeItem,
+import {
+  SUPPORTED_SARVAM_LOCALES,
+  type SarvamCapabilityStatus,
+  type SarvamCapabilitySummary,
+  type SarvamConfig,
+  type SarvamConnectivityReport,
+  type SarvamLocaleCode,
+  type SarvamProbeItem,
 } from './types.ts';
 
 /**
@@ -135,6 +136,14 @@ const SYNTHETIC_TTS_PHRASES: Record<SarvamLocaleCode, string> = {
   'en-IN': 'Synthetic test. My refund of one thousand rupees is delayed.',
   'ta-IN': 'சோதனை செய்தி. எனது ஆயிரம் ரூபாய் பணம் இன்னும் திரும்ப வரவில்லை.',
   'hi-IN': 'परीक्षण संदेश। मेरा एक हजार रुपये का रिफंड अभी तक नहीं आया है।',
+  'te-IN': 'పరీక్ష సందేశం. నా వెయ్యి రూపాయల రీఫండ్ ఇంకా రాలేదు.',
+  'kn-IN': 'ಪರೀಕ್ಷಾ ಸಂದೇಶ. ನನ್ನ ಒಂದು ಸಾವಿರ ರೂಪಾಯಿ ಮರುಪಾವತಿ ಇನ್ನೂ ಬಂದಿಲ್ಲ.',
+  'ml-IN': 'പരീക്ഷണ സന്ദേശം. എന്റെ ആയിരം രൂപയുടെ റീഫണ്ട് ഇതുവരെ ലഭിച്ചിട്ടില്ല.',
+  'bn-IN': 'পরীক্ষামূলক বার্তা। আমার এক হাজার টাকার রিফান্ড এখনো আসেনি।',
+  'mr-IN': 'चाचणी संदेश. माझा एक हजार रुपयांचा रिफंड अजून आलेला नाही.',
+  'gu-IN': 'પરીક્ષણ સંદેશ. મારું એક હજાર રૂપિયાનું રિફંડ હજુ સુધી આવ્યું નથી.',
+  'pa-IN': 'ਟੈਸਟ ਸੁਨੇਹਾ। ਮੇਰਾ ਇੱਕ ਹਜ਼ਾਰ ਰੁਪਏ ਦਾ ਰਿਫੰਡ ਅਜੇ ਤੱਕ ਨਹੀਂ ਆਇਆ।',
+  'od-IN': 'ପରୀକ୍ଷା ବାର୍ତ୍ତା। ମୋର ଏକ ହଜାର ଟଙ୍କାର ରିଫଣ୍ଡ ଏପର୍ଯ୍ୟନ୍ତ ଆସିନାହିଁ।',
 };
 
 /**
@@ -478,13 +487,14 @@ export async function runBoundedSarvamConnectivitySuite(deps?: {
     });
   }
 
+  const allSupportedLocales = [...SUPPORTED_SARVAM_LOCALES];
   const capabilities = {
     tts: summarizeCapability(
       'tts',
       'Text-to-Speech (TTS)',
       DEFAULT_TTS_MODEL,
       '/text-to-speech',
-      ['en-IN', 'ta-IN', 'hi-IN'],
+      allSupportedLocales,
       probes,
       true
     ),
@@ -493,7 +503,7 @@ export async function runBoundedSarvamConnectivitySuite(deps?: {
       'Speech-to-Text (STT)',
       DEFAULT_STT_MODEL,
       '/speech-to-text',
-      ['en-IN', 'ta-IN', 'hi-IN'],
+      allSupportedLocales,
       probes,
       true
     ),
@@ -502,7 +512,7 @@ export async function runBoundedSarvamConnectivitySuite(deps?: {
       'LLM Reasoning & Classification',
       DEFAULT_LLM_MODEL,
       '/v2/chat/completions',
-      ['en-IN', 'ta-IN', 'hi-IN'],
+      allSupportedLocales,
       probes,
       true
     ),
@@ -511,7 +521,7 @@ export async function runBoundedSarvamConnectivitySuite(deps?: {
       'Multilingual Translation',
       DEFAULT_TRANSLATE_MODEL,
       '/translate',
-      ['en-IN', 'ta-IN', 'hi-IN'],
+      allSupportedLocales,
       probes,
       true
     ),
@@ -520,7 +530,7 @@ export async function runBoundedSarvamConnectivitySuite(deps?: {
       'Document Intelligence',
       DEFAULT_DOCUMENT_MODEL,
       '/doc-ai/v1/job/parse',
-      ['en-IN', 'ta-IN', 'hi-IN'],
+      allSupportedLocales,
       probes,
       true
     ),
@@ -552,6 +562,7 @@ function buildUnconfiguredReport(
   runId: string,
   testedAt: string
 ): SarvamConnectivityReport {
+  const allSupportedLocales = [...SUPPORTED_SARVAM_LOCALES];
   return {
     runId,
     testedAt,
@@ -560,11 +571,11 @@ function buildUnconfiguredReport(
     baseUrlHost: config.baseUrlHost,
     overallStatus: 'integration_blocked',
     capabilities: {
-      tts: summarizeCapability('tts', 'Text-to-Speech (TTS)', DEFAULT_TTS_MODEL, '/text-to-speech', ['en-IN', 'ta-IN', 'hi-IN'], [], false),
-      stt: summarizeCapability('stt', 'Speech-to-Text (STT)', DEFAULT_STT_MODEL, '/speech-to-text', ['en-IN', 'ta-IN', 'hi-IN'], [], false),
-      llm: summarizeCapability('llm', 'LLM Reasoning & Classification', DEFAULT_LLM_MODEL, '/v2/chat/completions', ['en-IN', 'ta-IN', 'hi-IN'], [], false),
-      translate: summarizeCapability('translate', 'Multilingual Translation', DEFAULT_TRANSLATE_MODEL, '/translate', ['en-IN', 'ta-IN', 'hi-IN'], [], false),
-      document: summarizeCapability('document', 'Document Intelligence', DEFAULT_DOCUMENT_MODEL, '/doc-ai/v1/job/parse', ['en-IN', 'ta-IN', 'hi-IN'], [], false),
+      tts: summarizeCapability('tts', 'Text-to-Speech (TTS)', DEFAULT_TTS_MODEL, '/text-to-speech', allSupportedLocales, [], false),
+      stt: summarizeCapability('stt', 'Speech-to-Text (STT)', DEFAULT_STT_MODEL, '/speech-to-text', allSupportedLocales, [], false),
+      llm: summarizeCapability('llm', 'LLM Reasoning & Classification', DEFAULT_LLM_MODEL, '/v2/chat/completions', allSupportedLocales, [], false),
+      translate: summarizeCapability('translate', 'Multilingual Translation', DEFAULT_TRANSLATE_MODEL, '/translate', allSupportedLocales, [], false),
+      document: summarizeCapability('document', 'Document Intelligence', DEFAULT_DOCUMENT_MODEL, '/doc-ai/v1/job/parse', allSupportedLocales, [], false),
     },
     probes: [],
   };

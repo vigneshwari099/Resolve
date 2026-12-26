@@ -21,7 +21,7 @@ export const transientEvidenceUpload = multer({
   limits: {
     fileSize: MAX_EVIDENCE_BYTES,
     files: 1,
-    fields: 6,
+    fields: 10,
   },
 });
 

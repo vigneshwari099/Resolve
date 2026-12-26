@@ -47,6 +47,19 @@ export async function translateWithSarvam(
     });
   }
 
+  const sourceLang = input.sourceLanguageCode || 'auto';
+  if (sourceLang !== 'auto' && !SUPPORTED_SARVAM_LOCALES.includes(sourceLang)) {
+    throw new SarvamApiError({
+      code: 'SARVAM_INVALID_INPUT',
+      httpStatus: 400,
+      retryable: false,
+      endpoint: TRANSLATE_ENDPOINT,
+      model,
+      latencyMs: 0,
+      safeMessage: `Unsupported source_language_code. Supported: ${SUPPORTED_SARVAM_LOCALES.join(', ')}, auto.`,
+    });
+  }
+
   const res = await sarvamFetchJson<RawSarvamTranslateResponse>({
     method: 'POST',
     endpoint: TRANSLATE_ENDPOINT,

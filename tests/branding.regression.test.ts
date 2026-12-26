@@ -294,8 +294,8 @@ describe('Resolve Branding, Canonical Assets & Rendered Placement Regression Sui
     const idxSupporting = html.indexOf('One conversation. Less paperwork. More peace of mind.');
     const idxPrimaryCta = html.indexOf('Try Voice Assistant');
     const idxLangRegion = html.indexOf('data-region="language-availability"');
-    const idxLangLabel = html.indexOf('Available in 3 languages');
-    const idxLangList = html.indexOf('English · தமிழ் · हिन्दी');
+    const idxLangLabel = html.indexOf('Available in 11 languages');
+    const idxLangList = html.indexOf('English · தமிழ் · हिन्दी · తెలుగు');
     const idxScope = html.indexOf('For failed payments, delayed refunds and billing disputes.');
 
     expect(idxHeaderLockup).toBeGreaterThan(-1);

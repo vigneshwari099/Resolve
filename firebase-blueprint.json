@@ -32,7 +32,7 @@
         },
         "activeCaseCount": {
           "type": "integer",
-          "description": "Atomically maintained count of active case documents (0..1000). Must reach 0 before /users/{uid} can be deleted."
+          "description": "Atomically maintained count of stored case documents under /users/{uid}/cases/* (0..1000), including archived records. Must reach 0 during pending_deletion before /users/{uid} can be deleted."
         },
         "lastCaseMutationId": {
           "type": "string",
@@ -49,7 +49,7 @@
         "language": {
           "type": "string",
           "description": "Preferred UI and voice language.",
-          "enum": ["en", "ta", "hi"]
+          "enum": ["en", "ta", "hi", "te", "kn", "ml", "bn", "mr", "gu", "pa", "od"]
         },
         "appearance": {
           "type": "string",
@@ -142,11 +142,11 @@
         "status": {
           "type": "string",
           "description": "High-level UI status synchronized with lifecycleStage.",
-          "enum": ["Action Needed", "In Progress", "Escalated", "Resolved"]
+          "enum": ["Action Needed", "In Progress", "Escalated", "Resolved", "Archived"]
         },
         "lifecycleStage": {
           "type": "string",
-          "description": "Strict forward lifecycle stage distinguishing user-reported vs independently confirmed/verified milestones.",
+          "description": "Strict forward lifecycle stage distinguishing user-reported vs independently confirmed/verified milestones and non-destructive duplicate archival.",
           "enum": [
             "draft_prepared",
             "user_approved",
@@ -156,7 +156,8 @@
             "response_received_user_reported",
             "response_received_independently_verified",
             "user_confirmed_resolution",
-            "independently_verified_resolution"
+            "independently_verified_resolution",
+            "archived_duplicate"
           ]
         },
         "authority": {
@@ -218,6 +219,23 @@
           "type": "string",
           "description": "Optional user settlement note recorded at closure.",
           "maxLength": 1000
+        },
+        "archivedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set when an unapproved draft duplicate case is archived by verified owner (immutable)."
+        },
+        "archiveReason": {
+          "type": "string",
+          "description": "Strict reason code explaining non-destructive case archival.",
+          "enum": ["duplicate_draft"]
+        },
+        "duplicateOfCaseId": {
+          "type": "string",
+          "description": "Document ID of the existing non-archived retained case belonging to the same user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "createdAt": {
           "type": "string",
@@ -609,6 +627,56 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "DuplicateLock": {
+      "title": "DuplicateLock",
+      "description": "Immutable owner-scoped salted SHA-256 uniqueness lock for reliable transaction references/UTRs (stores zero raw UTRs or PII). Created atomically with its parent case and deleted only during irreversible account deletion.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "caseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referenceCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^RS-[0-9]{4}-[0-9]{4,8}$"
+        },
+        "fingerprintKind": {
+          "type": "string",
+          "enum": ["tx_reference_v1"]
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Delayed Refund",
+            "Failed Payment",
+            "Incorrect Billing",
+            "Consumer Dispute"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "caseId",
+        "referenceCode",
+        "fingerprintKind",
+        "category",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -639,6 +707,10 @@
     "/users/{userId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/NotificationItem" },
       "description": "Server-emitted notifications for verified {userId}."
+    },
+    "/users/{userId}/duplicateLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/DuplicateLock" },
+      "description": "Immutable owner-scoped hashed uniqueness lock (txref_<40-hex>) preventing concurrent duplicate case creation for the same reliable transaction reference."
     }
   }
 }

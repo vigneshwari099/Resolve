@@ -10,10 +10,11 @@ import {
   FileText,
   Paperclip,
 } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
+import { Button, buttonVariants } from '@/src/components/ui/button';
 import { useApp } from '@/src/context/AppContext';
 import { SYNTHETIC_INVESTIGATION } from '@/src/data/syntheticDemoData';
-import { formatINR } from '@/src/lib/utils';
+import { getTranslations } from '@/src/i18n/translations';
+import { cn, formatINR } from '@/src/lib/utils';
 
 const LIVE_MISSING_CHECKLIST = [
   {
@@ -56,7 +57,8 @@ const LIVE_RESOLUTION_STEPS = [
 
 export const InvestigationResultsPage: React.FC = () => {
   const navigate = useNavigate();
-  const { isDemoMode, draft } = useApp();
+  const { language, isDemoMode, draft } = useApp();
+  const t = getTranslations(language);
 
   const [missingItems, setMissingItems] = useState(() =>
     isDemoMode ? SYNTHETIC_INVESTIGATION.missingInfo : LIVE_MISSING_CHECKLIST
@@ -88,13 +90,15 @@ export const InvestigationResultsPage: React.FC = () => {
           className="inline-flex items-center gap-1.5 text-xs font-medium text-[#827992] hover:text-[#201C36] dark:hover:text-white"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to Evidence</span>
+          <span>{t.nav.backToEvidence}</span>
         </Link>
 
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-1">
             <p className="text-xs font-medium text-[#6850C5] dark:text-[#C5B5FF]">
-              {isDemoMode ? `Demo Mode · Sample case · ${displayCategory}` : `Case Summary · ${displayCategory}`}
+              {isDemoMode
+                ? `${t.nav.demoMode} · ${t.intake.categoryLabels[displayCategory]}`
+                : `${t.workflow.investigationTitle} · ${t.intake.categoryLabels[displayCategory]}`}
             </p>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[#171226] dark:text-white">
               {displayTitle}
@@ -102,9 +106,9 @@ export const InvestigationResultsPage: React.FC = () => {
           </div>
 
           <div className="sm:text-right shrink-0">
-            <p className="text-xs text-[#827992] dark:text-[#B4ABC7]">Disputed amount</p>
+            <p className="text-xs text-[#827992] dark:text-[#B4ABC7]">{t.cases.disputedAmount}</p>
             <p className="text-2xl font-bold text-[#171226] dark:text-white tabular-nums">
-              {displayAmount > 0 ? formatINR(displayAmount) : 'Not entered yet'}
+              {displayAmount > 0 ? formatINR(displayAmount) : '—'}
             </p>
           </div>
         </div>
@@ -191,11 +195,12 @@ export const InvestigationResultsPage: React.FC = () => {
                 You can continue drafting without files, or add receipts and screenshots first.
               </p>
             </div>
-            <Link to="/app/evidence" className="shrink-0">
-              <Button variant="secondary" size="sm">
-                <Paperclip className="w-3.5 h-3.5" />
-                <span>Add Evidence</span>
-              </Button>
+            <Link
+              to="/app/evidence"
+              className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'shrink-0')}
+            >
+              <Paperclip className="w-3.5 h-3.5" />
+              <span>Add Evidence</span>
             </Link>
           </div>
         ) : (
@@ -274,12 +279,15 @@ export const InvestigationResultsPage: React.FC = () => {
             </div>
           </div>
 
-          <Link to="/app/evidence" className="pt-2">
-            <Button variant="secondary" size="sm" className="w-full">
+          <div className="pt-2">
+            <Link
+              to="/app/evidence"
+              className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'w-full')}
+            >
               <Paperclip className="w-3.5 h-3.5" />
               <span>Attach Additional Document</span>
-            </Button>
-          </Link>
+            </Link>
+          </div>
         </section>
 
         {/* Recommended Actions */}
@@ -317,10 +325,11 @@ export const InvestigationResultsPage: React.FC = () => {
 
       {/* Primary Action Footer */}
       <div className="flex flex-col-reverse sm:flex-row items-center justify-between gap-3 pt-2">
-        <Link to="/app" className="w-full sm:w-auto">
-          <Button variant="secondary" size="md" className="w-full sm:w-auto">
-            Save for Later
-          </Button>
+        <Link
+          to="/app"
+          className={cn(buttonVariants({ variant: 'secondary', size: 'md' }), 'w-full sm:w-auto')}
+        >
+          Save for Later
         </Link>
 
         <Button
@@ -330,7 +339,7 @@ export const InvestigationResultsPage: React.FC = () => {
           onClick={() => navigate('/app/review')}
           className="w-full sm:w-auto"
         >
-          <span>Review &amp; Edit Complaint</span>
+          <span>{t.workflow.reviewApproveTitle}</span>
           <ArrowRight className="w-4 h-4" />
         </Button>
       </div>

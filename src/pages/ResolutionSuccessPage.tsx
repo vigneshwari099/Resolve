@@ -2,12 +2,14 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Download, Plus } from 'lucide-react';
 import { AuroraBloom } from '@/src/components/AuroraBloom';
-import { Button } from '@/src/components/ui/button';
+import { Button, buttonVariants } from '@/src/components/ui/button';
 import { useApp } from '@/src/context/AppContext';
-import { formatINR } from '@/src/lib/utils';
+import { getTranslations } from '@/src/i18n/translations';
+import { cn, formatINR } from '@/src/lib/utils';
 
 export const ResolutionSuccessPage: React.FC = () => {
-  const { cases, draft, accessibility, isDemoMode, resolvedTheme } = useApp();
+  const { language, cases, draft, accessibility, isDemoMode, resolvedTheme } = useApp();
+  const t = getTranslations(language);
 
   // Only show Resolution Success for cases actually marked Resolved
   const resolvedCases = cases.filter((c) => c.status === 'Resolved');
@@ -36,11 +38,12 @@ export const ResolutionSuccessPage: React.FC = () => {
             Once you confirm a dispute is resolved from your case timeline, your resolution summary
             and downloadable record will appear here.
           </p>
-          <Link to="/app/cases" className="inline-block">
-            <Button variant="primary" size="md">
-              <span>Return to My Cases</span>
-              <ArrowRight className="w-4 h-4" />
-            </Button>
+          <Link
+            to="/app/cases"
+            className={buttonVariants({ variant: 'primary', size: 'md' })}
+          >
+            <span>{t.nav.backToCases}</span>
+            <ArrowRight className="w-4 h-4" />
           </Link>
         </div>
       </div>
@@ -97,7 +100,7 @@ export const ResolutionSuccessPage: React.FC = () => {
             {isDemoMode ? 'Resolution Confirmed · Demo Mode' : 'Resolution Confirmed by You'}
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[#171226] dark:text-white">
-            Case settled. Peace of mind restored.
+            {t.workflow.resolvedTitle}
           </h1>
           <p className="text-sm sm:text-[15px] text-[#827992] dark:text-[#B4ABC7] max-w-md mx-auto">
             {targetCase.merchant} ({targetCase.referenceCode}) is archived in your resolved case
@@ -143,14 +146,15 @@ export const ResolutionSuccessPage: React.FC = () => {
             className="w-full sm:w-auto"
           >
             <Download className="w-4 h-4" />
-            <span>Download Summary</span>
+            <span>{t.workflow.downloadSummaryBtn}</span>
           </Button>
 
-          <Link to="/app/cases" className="w-full sm:w-auto">
-            <Button variant="primary" size="md" className="w-full sm:w-auto">
-              <span>Return to My Cases</span>
-              <ArrowRight className="w-4 h-4" />
-            </Button>
+          <Link
+            to="/app/cases"
+            className={cn(buttonVariants({ variant: 'primary', size: 'md' }), 'w-full sm:w-auto')}
+          >
+            <span>{t.nav.backToCases}</span>
+            <ArrowRight className="w-4 h-4" />
           </Link>
         </div>
 
@@ -160,7 +164,7 @@ export const ResolutionSuccessPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 text-xs font-medium text-[#6850C5] dark:text-[#C5B5FF] hover:underline"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Start another grievance</span>
+            <span>{t.intake.startAnother}</span>
           </Link>
         </div>
       </div>

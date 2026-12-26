@@ -53,6 +53,21 @@ export function safeServerLog(level: 'info' | 'warn' | 'error', event: string, m
   }
 }
 
+export function toLogCategoryCode(category: string | null | undefined): string | null {
+  switch (category) {
+    case 'Failed Payment':
+      return 'payment_issue';
+    case 'Delayed Refund':
+      return 'delayed_refund';
+    case 'Incorrect Billing':
+      return 'incorrect_billing';
+    case 'Consumer Dispute':
+      return 'consumer_dispute';
+    default:
+      return category ? 'other' : null;
+  }
+}
+
 export interface RateLimitOptions {
   windowMs: number;
   maxRequests: number;

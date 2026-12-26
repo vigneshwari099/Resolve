@@ -12,22 +12,46 @@ import {
   Send,
 } from 'lucide-react';
 import { AuroraBloom } from '@/src/components/AuroraBloom';
-import { Button } from '@/src/components/ui/button';
+import { Button, buttonVariants } from '@/src/components/ui/button';
 import { useApp } from '@/src/context/AppContext';
-import { COPY } from '@/src/i18n/translations';
-import { formatINR } from '@/src/lib/utils';
+import { getAccountUiTranslations, getTranslations } from '@/src/i18n/translations';
+import { extractUserFirstName } from '@/src/lib/userDisplay';
+import { cn, formatINR } from '@/src/lib/utils';
+import {
+  ALLOWED_EVIDENCE_MIME_TYPES,
+  MAX_EVIDENCE_BYTES,
+} from '@/src/services/firestoreRepository';
 import type { GrievanceCase } from '@/src/data/syntheticDemoData';
+import { isCaseArchived } from '@/src/lib/duplicateDetection';
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
-  const { language, accessibility, resolvedTheme, draft, setDraft, addEvidenceFile, cases, isDemoMode } = useApp();
-  const copy = COPY[language];
+  const {
+    user,
+    language,
+    accessibility,
+    resolvedTheme,
+    draft,
+    setDraft,
+    addEvidenceFile,
+    cases,
+    isDemoMode,
+    pausedIntakeSession,
+  } = useApp();
+  const t = getTranslations(language);
+  const at = getAccountUiTranslations(language);
+  const firstName = extractUserFirstName(user.displayName);
+  const heroHeading = firstName
+    ? at.helloUserTemplate.replace('{name}', firstName)
+    : t.home.greeting;
+  const heroSubtitle = firstName ? at.helpPrompt : t.home.greetingSub;
 
-  const [inputValue, setInputValue] = useState('');
+  const [inputValue, setInputValue] = useState(draft.issueText);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
-  const recentCases = cases.slice(0, 2);
+  const recentCases = cases.filter((c) => !isCaseArchived(c)).slice(0, 2);
 
   const issueCards: {
     key: GrievanceCase['category'];
@@ -38,29 +62,29 @@ export const HomePage: React.FC = () => {
   }[] = [
     {
       key: 'Failed Payment',
-      title: copy.categories.failedPayment.title,
-      subtitle: copy.categories.failedPayment.subtitle,
+      title: t.home.categories['Failed Payment'].label,
+      subtitle: t.home.categories['Failed Payment'].description,
       prompt: 'My UPI payment of ₹4,250 was debited from my bank account, but the merchant marked the transaction as failed.',
       icon: CreditCard,
     },
     {
       key: 'Delayed Refund',
-      title: copy.categories.delayedRefund.title,
-      subtitle: copy.categories.delayedRefund.subtitle,
+      title: t.home.categories['Delayed Refund'].label,
+      subtitle: t.home.categories['Delayed Refund'].description,
       prompt: 'My flight booking refund of ₹14,850 has been pending for 23 days after airline cancellation.',
       icon: RefreshCcw,
     },
     {
       key: 'Incorrect Billing',
-      title: copy.categories.incorrectBilling.title,
-      subtitle: copy.categories.incorrectBilling.subtitle,
+      title: t.home.categories['Incorrect Billing'].label,
+      subtitle: t.home.categories['Incorrect Billing'].description,
       prompt: 'I was charged twice on my monthly broadband autopay even after receiving a cancellation confirmation.',
       icon: ReceiptIndianRupee,
     },
     {
       key: 'Consumer Dispute',
-      title: copy.categories.consumerDispute.title,
-      subtitle: copy.categories.consumerDispute.subtitle,
+      title: t.home.categories['Consumer Dispute'].label,
+      subtitle: t.home.categories['Consumer Dispute'].description,
       prompt: 'I received a defective appliance and the merchant is refusing a refund within the replacement window.',
       icon: FileWarning,
     },
@@ -72,42 +96,119 @@ export const HomePage: React.FC = () => {
     if (cleaned) {
       setDraft((prev) => ({ ...prev, issueText: cleaned }));
     }
-    navigate('/app/evidence');
+    navigate('/app/intake', {
+      state: {
+        initialText: cleaned || undefined,
+        mode: 'text',
+        freshStart: true,
+        freshToken: Date.now(),
+      },
+    });
   };
 
   const handleLocalAttachment = (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    Array.from(files).forEach((file) => {
+    setAttachmentError(null);
+    let addedCount = 0;
+
+    for (const file of Array.from(files)) {
+      if (file.size === 0 || file.size > MAX_EVIDENCE_BYTES) {
+        setAttachmentError(`${file.name}: ${t.home.fileTooLargeError}`);
+        continue;
+      }
+
+      if (
+        !ALLOWED_EVIDENCE_MIME_TYPES.includes(
+          file.type as (typeof ALLOWED_EVIDENCE_MIME_TYPES)[number]
+        )
+      ) {
+        setAttachmentError(`${file.name}: ${t.home.fileUnsupportedError}`);
+        continue;
+      }
+
       const isImage = file.type.startsWith('image/');
       addEvidenceFile({
         id: `ev-local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         name: file.name,
         type: isImage ? 'image' : 'pdf',
-        sizeLabel: `${Math.max(1, Math.round(file.size / 1024))} KB`,
+        sizeLabel:
+          file.size >= 1024 * 1024
+            ? `${(file.size / (1024 * 1024)).toFixed(2)} MB`
+            : `${Math.max(1, Math.round(file.size / 1024))} KB`,
+        sizeBytes: file.size,
+        mimeType: file.type,
+        processingStatus: 'pending',
+        extractionSource: 'none',
+        cloudSynced: false,
         uploadedAt: 'Just now',
-        extractedHint: 'Saved on this device · Ready to review with your case',
+        extractedHint: isDemoMode
+          ? 'Saved on this device · Ready for your demo case checklist.'
+          : 'Saved on this device only · Review consent and details on Evidence page.',
         previewUrl: isImage ? URL.createObjectURL(file) : undefined,
+        isSyntheticDemo: isDemoMode,
       });
-    });
-    navigate('/app/evidence');
+      addedCount += 1;
+    }
+
+    if (addedCount > 0) {
+      navigate('/app/evidence');
+    }
   };
 
-  const handleSelectCategory = (category: GrievanceCase['category'], prompt: string) => {
-    setDraft((prev) => ({ ...prev, category, issueText: prompt }));
-    setInputValue(prompt);
+  const handleSelectCategory = (category: GrievanceCase['category'], demoPrompt: string) => {
+    const userTyped = inputValue.trim();
+    const nextIssueText = isDemoMode ? userTyped || demoPrompt : userTyped;
+    setDraft((prev) => ({
+      ...prev,
+      category,
+      issueText: nextIssueText || prev.issueText,
+    }));
+    if (nextIssueText && nextIssueText !== inputValue) {
+      setInputValue(nextIssueText);
+    }
+    navigate('/app/intake', {
+      state: {
+        category,
+        initialText: nextIssueText || undefined,
+        mode: 'text',
+        freshStart: true,
+        freshToken: Date.now(),
+      },
+    });
   };
 
   return (
     <div className="space-y-8">
+      {/* Resume Paused Grievance Intake Banner */}
+      {pausedIntakeSession && (
+        <section className="rounded-2xl bg-[#ECE7FF]/75 dark:bg-[#6850C5]/22 border border-[#6850C5]/30 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-[#171226] dark:text-white">
+              {t.home.pausedIntakeTitle}
+            </p>
+            <p className="text-xs text-[#5C5470] dark:text-[#C5B5FF]">
+              {pausedIntakeSession.record.category
+                ? t.intake.categoryLabels[pausedIntakeSession.record.category]
+                : t.intake.subtitle}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            onClick={() => navigate('/app/intake', { state: { resumePaused: true } })}
+            className="shrink-0"
+          >
+            <span>{t.home.pausedIntakeResume}</span>
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </Button>
+        </section>
+      )}
       {/* Hero & Aurora Bloom Centerpiece */}
       <section className="relative rounded-3xl bg-white dark:bg-[#201936] border border-[#201C36]/8 dark:border-[#C5B5FF]/14 p-6 sm:p-8 shadow-[0_4px_24px_rgba(23,18,38,0.04)] overflow-hidden">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[520px] h-[280px] rounded-full opacity-50 dark:opacity-25 blur-3xl"
-          style={{
-            background:
-              'radial-gradient(circle, rgba(197,181,255,0.45) 0%, rgba(240,182,223,0.18) 55%, transparent 80%)',
-          }}
+          className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[520px] h-[280px] rounded-full opacity-50 dark:opacity-25 blur-3xl bg-radial from-[#C5B5FF]/45 via-[#F0B6DF]/18 to-transparent"
         />
 
         <div className="relative flex flex-col items-center text-center max-w-2xl mx-auto">
@@ -119,14 +220,14 @@ export const HomePage: React.FC = () => {
           />
 
           <h1
-            className="mt-4 font-bold tracking-[-0.025em] leading-[1.15] text-[#171226] dark:text-white"
-            style={{ fontSize: 'clamp(1.75rem, 3.2vw, 2.35rem)' }}
+            data-testid="workspace-greeting-heading"
+            className="mt-4 text-[1.75rem] sm:text-[2.1rem] font-bold tracking-[-0.025em] leading-[1.2] text-[#171226] dark:text-white"
           >
-            {language === 'en' ? 'How can we help you today?' : copy.heroHeadline}
+            {heroHeading}
           </h1>
 
           <p className="mt-2 text-sm sm:text-base text-[#5C5470] dark:text-[#B4ABC7] max-w-lg">
-            {copy.supportingText}
+            {heroSubtitle}
           </p>
 
           <div className="mt-6">
@@ -138,7 +239,7 @@ export const HomePage: React.FC = () => {
               className="rounded-full px-8"
             >
               <Mic className="w-4 h-4" />
-              <span>{copy.tapToSpeak}</span>
+              <span>{t.home.startVoiceBtn}</span>
             </Button>
           </div>
 
@@ -150,7 +251,7 @@ export const HomePage: React.FC = () => {
             <input
               type="text"
               aria-label="Describe your consumer issue"
-              placeholder={copy.textPlaceholder}
+              placeholder={t.home.inputPlaceholder}
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
               className="flex-1 min-h-[46px] bg-transparent px-3 text-base sm:text-[15px] text-[#201C36] dark:text-[#F4F5F9] placeholder:text-[#827992] focus:outline-none"
@@ -161,10 +262,13 @@ export const HomePage: React.FC = () => {
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/*,.pdf"
+                  accept=".pdf,application/pdf,image/jpeg,image/png,image/webp"
                   multiple
                   className="hidden"
-                  onChange={(e) => handleLocalAttachment(e.target.files)}
+                  onChange={(e) => {
+                    handleLocalAttachment(e.target.files);
+                    e.target.value = '';
+                  }}
                 />
                 <button
                   type="button"
@@ -179,10 +283,13 @@ export const HomePage: React.FC = () => {
                 <input
                   ref={cameraInputRef}
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp"
                   capture="environment"
                   className="hidden"
-                  onChange={(e) => handleLocalAttachment(e.target.files)}
+                  onChange={(e) => {
+                    handleLocalAttachment(e.target.files);
+                    e.target.value = '';
+                  }}
                 />
                 <button
                   type="button"
@@ -196,21 +303,26 @@ export const HomePage: React.FC = () => {
               </div>
 
               <Button type="submit" size="md" variant="midnight">
-                <span>Continue</span>
+                <span>{t.home.startGuidedBtn}</span>
                 <Send className="w-3.5 h-3.5" />
               </Button>
             </div>
           </form>
 
+          {attachmentError && (
+            <p role="alert" className="mt-3 text-xs font-medium text-[#C43B4B] dark:text-[#FF8A98]">
+              {attachmentError}
+            </p>
+          )}
+
           {draft.evidenceFiles.length > 0 && (
             <p className="mt-3 text-xs text-[#827992] dark:text-[#9D93B3]">
-              {draft.evidenceFiles.length} {draft.evidenceFiles.length === 1 ? 'file' : 'files'}{' '}
-              attached to your draft ·{' '}
+              {draft.evidenceFiles.length} ·{' '}
               <Link
                 to="/app/evidence"
                 className="text-[#6850C5] dark:text-[#C5B5FF] font-medium hover:underline"
               >
-                Open Evidence
+                {t.home.uploadEvidenceBtn}
               </Link>
             </p>
           )}
@@ -222,10 +334,10 @@ export const HomePage: React.FC = () => {
         <div className="flex items-end justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold text-[#171226] dark:text-white">
-              What can we help resolve today?
+              {t.home.categoriesTitle}
             </h2>
             <p className="text-sm text-[#827992] dark:text-[#B4ABC7]">
-              Pick a common consumer dispute to pre-fill your case context.
+              {t.home.greetingSub}
             </p>
           </div>
         </div>
@@ -233,7 +345,7 @@ export const HomePage: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {issueCards.map((card) => {
             const Icon = card.icon;
-            const isSelected = draft.category === card.key && inputValue.length > 0;
+            const isSelected = draft.category === card.key;
             return (
               <button
                 key={card.key}
@@ -254,7 +366,7 @@ export const HomePage: React.FC = () => {
                     <h3 className="text-[15px] font-semibold text-[#201C36] dark:text-white">
                       {card.title}
                     </h3>
-                    <ArrowRight className="w-4 h-4 text-[#827992] opacity-0 group-hover:opacity-100 transition-opacity shrink-0" aria-hidden="true" />
+                    <ArrowRight className="w-4 h-4 text-[#827992] opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all shrink-0" aria-hidden="true" />
                   </div>
                   <p className="mt-1 text-sm text-[#827992] dark:text-[#B4ABC7] leading-snug">
                     {card.subtitle}
@@ -271,19 +383,18 @@ export const HomePage: React.FC = () => {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold text-[#171226] dark:text-white">
-              {isDemoMode ? 'Recent sample cases' : 'Recent cases'}
+              {t.home.recentCasesTitle}
             </h2>
             <p className="text-xs sm:text-sm text-[#6C637E] dark:text-[#B4ABC7]">
-              {isDemoMode
-                ? 'Demo Mode · Sample dispute records for walkthrough preview'
-                : 'Continue reviewing drafts or tracking responses'}
+              {isDemoMode ? t.nav.demoMode : t.cases.subtitle}
             </p>
           </div>
-          <Link to="/app/cases" className="shrink-0">
-            <Button variant="secondary" size="sm">
-              <span>View My Cases</span>
-              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </Button>
+          <Link
+            to="/app/cases"
+            className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'shrink-0')}
+          >
+            <span>{t.home.viewAllCases}</span>
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
           </Link>
         </div>
 
@@ -291,16 +402,18 @@ export const HomePage: React.FC = () => {
           <div className="rounded-2xl bg-white dark:bg-[#201936] border border-[#201C36]/8 dark:border-[#C5B5FF]/12 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <p className="text-sm font-semibold text-[#171226] dark:text-white">
-                No active cases yet
+                {t.home.noCasesTitle}
               </p>
               <p className="text-sm text-[#6C637E] dark:text-[#B4ABC7]">
-                Start with voice or pick a category above to prepare your first resolution draft.
+                {t.home.noCasesDescription}
               </p>
             </div>
-            <Link to="/app/evidence" className="shrink-0">
-              <Button variant="primary" size="sm">
-                Start New Case
-              </Button>
+            <Link
+              to="/app/intake"
+              state={{ freshStart: true, freshToken: Date.now() }}
+              className={cn(buttonVariants({ variant: 'primary', size: 'sm' }), 'shrink-0')}
+            >
+              {t.cases.newGrievance}
             </Link>
           </div>
         ) : (

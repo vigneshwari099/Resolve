@@ -3,6 +3,7 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { AuroraBloom } from '@/src/components/AuroraBloom';
 import { BrandLogo } from '@/src/components/BrandLogo';
 import { useApp } from '@/src/context/AppContext';
+import { getAccountUiTranslations } from '@/src/i18n/translations';
 import { VerifyEmailPage } from '@/src/pages/VerifyEmailPage';
 
 /**
@@ -13,8 +14,9 @@ import { VerifyEmailPage } from '@/src/pages/VerifyEmailPage';
  * synthetic demo data; production mode never fabricates a signed-in user.
  */
 export const ProtectedRoute: React.FC = () => {
-  const { authUser, authLoading, isDemoMode, accessibility, resolvedTheme } = useApp();
+  const { authUser, authLoading, isDemoMode, accessibility, resolvedTheme, language } = useApp();
   const location = useLocation();
+  const at = getAccountUiTranslations(language);
 
   if (isDemoMode) {
     return <Outlet />;
@@ -31,7 +33,7 @@ export const ProtectedRoute: React.FC = () => {
           reducedMotion={accessibility.reducedMotion}
         />
         <p className="text-sm font-medium text-[#827992] dark:text-[#B4ABC7]">
-          Restoring your session...
+          {at.restoringSession}
         </p>
       </div>
     );

@@ -22,6 +22,7 @@ import { SignupPage } from '@/src/pages/SignupPage';
 import { VerifyEmailPage } from '@/src/pages/VerifyEmailPage';
 import { OnboardingPage } from '@/src/pages/OnboardingPage';
 import { HomePage } from '@/src/pages/HomePage';
+import { GrievanceIntakePage } from '@/src/pages/GrievanceIntakePage';
 import { VoiceAssistantPage } from '@/src/pages/VoiceAssistantPage';
 import { EvidenceUploadPage } from '@/src/pages/EvidenceUploadPage';
 import { ProcessingPage } from '@/src/pages/ProcessingPage';
@@ -48,6 +49,7 @@ const CONSUMER_FILES = [
   'src/pages/VerifyEmailPage.tsx',
   'src/pages/OnboardingPage.tsx',
   'src/pages/HomePage.tsx',
+  'src/pages/GrievanceIntakePage.tsx',
   'src/pages/VoiceAssistantPage.tsx',
   'src/pages/EvidenceUploadPage.tsx',
   'src/pages/ProcessingPage.tsx',
@@ -173,7 +175,7 @@ describe('Phase 2C.2 — Layout, Accessibility & Integrity Safeguards', () => {
     expect(css).toContain('min-height: 100dvh');
     expect(css).toMatch(/html\.dark\s+\*?:focus-visible/);
     expect(css).toContain('#C5B5FF');
-    expect(css).toContain('line-height: 1.65');
+    expect(css).toContain('line-height: 1.68');
     expect(css).toContain('scroll-margin-top: 5rem');
   });
 
@@ -246,7 +248,7 @@ describe('Phase 2C.3 — Product Experience, Brand Consistency & Navigation Refi
     expect(headerMatch?.[0]).not.toContain('AI Lab');
     expect(headerMatch?.[0]).not.toContain('AI Intelligence Lab');
     expect(html).toContain('data-region="language-availability"');
-    expect(html).toContain('Available in 3 languages');
+    expect(html).toContain('Available in 11 languages');
     expect(html).toContain('For failed payments, delayed refunds and billing disputes.');
     expect(html).toContain('AI Intelligence Lab'); // Available in footer secondary links
     expect(html).toContain('Illustrative workspace example');
@@ -314,8 +316,8 @@ describe('Phase 2C.3 — Product Experience, Brand Consistency & Navigation Refi
     const signupHtml = renderPage(React.createElement(SignupPage), '/signup');
     expect((loginHtml.match(/data-brand-variant="/g) || []).length).toBe(1);
     expect((signupHtml.match(/data-brand-variant="/g) || []).length).toBe(1);
-    expect(loginHtml).toContain('Sign in with Google');
-    expect(loginHtml).toContain('Sign in');
+    expect(loginHtml).toContain('Continue with Google');
+    expect(loginHtml).toContain('Sign In');
     expect(loginHtml).not.toContain('Real Firebase Authentication active');
     expect(signupHtml).toContain('Continue with Google');
     expect(signupHtml).toContain('Create Account');
@@ -374,6 +376,11 @@ describe('Phase 2C.3 — Rendered SSR DOM Verification (All 16 Screens + Core Co
     { name: 'VerifyEmailPage', route: '/verify-email', element: React.createElement(VerifyEmailPage) },
     { name: 'OnboardingPage', route: '/onboarding', element: React.createElement(OnboardingPage) },
     { name: 'HomePage', route: '/app', element: React.createElement(HomePage) },
+    {
+      name: 'GrievanceIntakePage',
+      route: '/app/intake',
+      element: React.createElement(GrievanceIntakePage),
+    },
     { name: 'VoiceAssistantPage', route: '/app/voice', element: React.createElement(VoiceAssistantPage) },
     { name: 'EvidenceUploadPage', route: '/app/evidence', element: React.createElement(EvidenceUploadPage) },
     { name: 'ProcessingPage', route: '/app/processing', element: React.createElement(ProcessingPage) },

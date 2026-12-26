@@ -24,10 +24,18 @@
   --border-hairline: rgba(32, 28, 54, 0.08);
   --shadow-card: 0 4px 24px rgba(23, 18, 38, 0.045);
 
-  /* Typography */
+  /* Typography — Full 11-script Unicode stacks */
   --font-sans-en: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-sans-ta: 'Noto Sans Tamil', 'Plus Jakarta Sans', sans-serif;
   --font-sans-hi: 'Noto Sans Devanagari', 'Plus Jakarta Sans', sans-serif;
+  --font-sans-te: 'Noto Sans Telugu', 'Plus Jakarta Sans', sans-serif;
+  --font-sans-kn: 'Noto Sans Kannada', 'Plus Jakarta Sans', sans-serif;
+  --font-sans-ml: 'Noto Sans Malayalam', 'Plus Jakarta Sans', sans-serif;
+  --font-sans-bn: 'Noto Sans Bengali', 'Plus Jakarta Sans', sans-serif;
+  --font-sans-mr: 'Noto Sans Devanagari', 'Plus Jakarta Sans', sans-serif;
+  --font-sans-gu: 'Noto Sans Gujarati', 'Plus Jakarta Sans', sans-serif;
+  --font-sans-pa: 'Noto Sans Gurmukhi', 'Plus Jakarta Sans', sans-serif;
+  --font-sans-od: 'Noto Sans Oriya', 'Plus Jakarta Sans', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -48,14 +56,54 @@
     -webkit-tap-highlight-color: transparent;
   }
 
-  html[lang="ta"] {
+  html[lang="ta"], html[data-app-lang="ta"] {
     font-family: var(--font-sans-ta);
-    line-height: 1.65;
+    line-height: 1.68;
   }
 
-  html[lang="hi"] {
+  html[lang="hi"], html[data-app-lang="hi"] {
     font-family: var(--font-sans-hi);
-    line-height: 1.65;
+    line-height: 1.68;
+  }
+
+  html[lang="te"], html[data-app-lang="te"] {
+    font-family: var(--font-sans-te);
+    line-height: 1.68;
+  }
+
+  html[lang="kn"], html[data-app-lang="kn"] {
+    font-family: var(--font-sans-kn);
+    line-height: 1.68;
+  }
+
+  html[lang="ml"], html[data-app-lang="ml"] {
+    font-family: var(--font-sans-ml);
+    line-height: 1.7;
+  }
+
+  html[lang="bn"], html[data-app-lang="bn"] {
+    font-family: var(--font-sans-bn);
+    line-height: 1.68;
+  }
+
+  html[lang="mr"], html[data-app-lang="mr"] {
+    font-family: var(--font-sans-mr);
+    line-height: 1.68;
+  }
+
+  html[lang="gu"], html[data-app-lang="gu"] {
+    font-family: var(--font-sans-gu);
+    line-height: 1.68;
+  }
+
+  html[lang="pa"], html[data-app-lang="pa"] {
+    font-family: var(--font-sans-pa);
+    line-height: 1.68;
+  }
+
+  html[lang="or"], html[lang="od"], html[data-app-lang="od"] {
+    font-family: var(--font-sans-od);
+    line-height: 1.7;
   }
 
   section[id] {
@@ -100,6 +148,18 @@
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+
+.font-script-en { font-family: var(--font-sans-en); }
+.font-script-ta { font-family: var(--font-sans-ta); line-height: 1.55; }
+.font-script-hi { font-family: var(--font-sans-hi); line-height: 1.55; }
+.font-script-te { font-family: var(--font-sans-te); line-height: 1.58; }
+.font-script-kn { font-family: var(--font-sans-kn); line-height: 1.58; }
+.font-script-ml { font-family: var(--font-sans-ml); line-height: 1.62; }
+.font-script-bn { font-family: var(--font-sans-bn); line-height: 1.55; }
+.font-script-mr { font-family: var(--font-sans-mr); line-height: 1.55; }
+.font-script-gu { font-family: var(--font-sans-gu); line-height: 1.55; }
+.font-script-pa { font-family: var(--font-sans-pa); line-height: 1.55; }
+.font-script-od { font-family: var(--font-sans-od); line-height: 1.62; }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;

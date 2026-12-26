@@ -22,11 +22,18 @@ import {
   Sparkles,
   Volume2,
 } from 'lucide-react';
+import { AccountMenu } from '@/src/components/AccountMenu';
 import { AuroraBloom } from '@/src/components/AuroraBloom';
 import { BrandLogo } from '@/src/components/BrandLogo';
-import { Button } from '@/src/components/ui/button';
+import { Button, buttonVariants } from '@/src/components/ui/button';
 import { useApp } from '@/src/context/AppContext';
+import { getAccountUiTranslations, getTranslations } from '@/src/i18n/translations';
 import { LAB_SYNTHETIC_BENCHMARKS } from '@/src/data/syntheticDemoData';
+import {
+  LANGUAGE_REGISTRY,
+  getLanguageBySarvamLocale,
+  isValidSarvamLocale,
+} from '@/src/i18n/languages';
 import {
   sarvamClient,
   type SarvamCapabilityStatus,
@@ -58,14 +65,18 @@ const CAPABILITY_META: Record<
   document: { title: 'Document intelligence', icon: FileSearch, order: 5 },
 };
 
-const LOCALE_LABELS: Record<string, string> = {
-  'en-IN': 'English',
-  'ta-IN': 'Tamil',
-  'hi-IN': 'Hindi',
-};
+function formatSingleLocaleLabel(code: string): string {
+  if (code.includes('->')) {
+    return code
+      .split('->')
+      .map((part) => formatSingleLocaleLabel(part.trim()))
+      .join(' → ');
+  }
+  return isValidSarvamLocale(code) ? getLanguageBySarvamLocale(code).englishName : code;
+}
 
 function formatHumanLanguages(locales: string[]): string {
-  const unique = Array.from(new Set(locales.map((code) => LOCALE_LABELS[code] || code)));
+  const unique = Array.from(new Set(locales.map((code) => formatSingleLocaleLabel(code))));
   return unique.join(', ');
 }
 
@@ -217,7 +228,10 @@ function formatProbeFields(probe: SarvamProbeItem): FormattedDiagnosticField[] {
 }
 
 export const IntelligenceLabPage: React.FC = () => {
-  const { accessibility, authUser, isDemoMode } = useApp();
+  const { accessibility, authUser, authLoading, isDemoMode, language } = useApp();
+  const t = getTranslations(language);
+  const at = getAccountUiTranslations(language);
+  const isSignedIn = Boolean(authUser && !isDemoMode);
   const [activeTab, setActiveTab] = useState<LabTabId>('overview');
   const [expandedProbeIds, setExpandedProbeIds] = useState<Record<string, boolean>>({});
   const [inspectState, setInspectState] = useState<AuroraBloomState>('listening');
@@ -303,7 +317,9 @@ export const IntelligenceLabPage: React.FC = () => {
       passedProbes,
       avgLatencyMs,
       languagesLabel:
-        allLocales.length > 0 ? formatHumanLanguages(allLocales) : 'English, Tamil, Hindi',
+        allLocales.length > 0
+          ? formatHumanLanguages(allLocales)
+          : LANGUAGE_REGISTRY.map((entry) => entry.englishName).join(', '),
       lastTestedAt: serviceStatus?.lastConnectivityReport?.testedAt || null,
     };
   }, [liveCapabilities, latestProbes, serviceStatus]);
@@ -318,13 +334,46 @@ export const IntelligenceLabPage: React.FC = () => {
           </Link>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            <Link to="/app">
-              <Button variant="secondary" size="sm">
-                <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">Consumer Workspace</span>
-                <span className="sm:hidden">Workspace</span>
-              </Button>
-            </Link>
+            {authLoading ? (
+              <div
+                aria-hidden="true"
+                className="h-9 w-28 rounded-xl bg-[#ECE7FF]/60 dark:bg-[#292045] animate-pulse"
+              />
+            ) : isSignedIn ? (
+              <>
+                <Link
+                  to="/app"
+                  className={buttonVariants({ variant: 'secondary', size: 'sm' })}
+                >
+                  <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">{at.myWorkspace}</span>
+                  <span className="sm:hidden">{t.nav.home}</span>
+                </Link>
+                <AccountMenu
+                  variant="header"
+                  align="right"
+                  placement="bottom"
+                  testId="lab-account-menu"
+                />
+              </>
+            ) : (
+              <>
+                <Link
+                  to="/login"
+                  className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+                >
+                  {t.signIn}
+                </Link>
+                <Link
+                  to="/app"
+                  className={buttonVariants({ variant: 'secondary', size: 'sm' })}
+                >
+                  <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">{at.openWorkspace}</span>
+                  <span className="sm:hidden">{t.nav.home}</span>
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </header>
@@ -652,7 +701,7 @@ export const IntelligenceLabPage: React.FC = () => {
                   const formattedFields = formatProbeFields(probe);
                   const usageLine = formatUsageSummary(probe.usage);
                   const capTitle = CAPABILITY_META[probe.capability]?.title || probe.label;
-                  const humanLang = LOCALE_LABELS[probe.locale] || probe.locale;
+                  const humanLang = formatSingleLocaleLabel(probe.locale);
 
                   return (
                     <div
@@ -774,11 +823,12 @@ export const IntelligenceLabPage: React.FC = () => {
                   Development Connectivity Probe Runner
                 </p>
                 {!canRunLiveTest && (
-                  <Link to="/login">
-                    <Button size="sm" variant="secondary">
-                      <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Verified Sign-In Required</span>
-                    </Button>
+                  <Link
+                    to="/login"
+                    className={buttonVariants({ size: 'sm', variant: 'secondary' })}
+                  >
+                    <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Verified Sign-In Required</span>
                   </Link>
                 )}
               </div>

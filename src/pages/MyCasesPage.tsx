@@ -3,18 +3,21 @@ import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   AlertTriangle,
+  Archive,
   ArrowRight,
   CheckCircle2,
   Clock,
   Plus,
   Search,
 } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
+import { Button, buttonVariants } from '@/src/components/ui/button';
 import { Input } from '@/src/components/ui/input';
 import { StateCard } from '@/src/components/ui/StateCard';
 import { useApp } from '@/src/context/AppContext';
 import type { CaseStatus } from '@/src/data/syntheticDemoData';
+import { getAccountUiTranslations, getTranslations } from '@/src/i18n/translations';
 import { formatWorkspaceSyncCopy } from '@/src/lib/consumerLabels';
+import { computeDashboardCaseMetrics, isCaseArchived } from '@/src/lib/duplicateDetection';
 import { cn, formatINR, formatINRFromPaise } from '@/src/lib/utils';
 
 type FilterTab = 'All' | 'Action Needed' | 'In Progress' | 'Resolved';
@@ -24,34 +27,30 @@ const STATUS_STYLE: Record<CaseStatus, { text: string; icon: React.FC<{ classNam
   'In Progress': { text: 'text-[#6850C5] dark:text-[#C5B5FF]', icon: Clock },
   Escalated: { text: 'text-[#C43B4B] dark:text-[#F28B96]', icon: AlertTriangle },
   Resolved: { text: 'text-[#27866A] dark:text-[#5AD0AB]', icon: CheckCircle2 },
+  Archived: { text: 'text-[#6C637E] dark:text-[#9D93B3]', icon: Archive },
 };
 
 export const MyCasesPage: React.FC = () => {
   const {
+    language,
     cases,
     isDemoMode,
     firestoreStatus,
     firestoreLoading,
     checkFirestoreReadiness,
   } = useApp();
+  const t = getTranslations(language);
+  const at = getAccountUiTranslations(language);
   const [filter, setFilter] = useState<FilterTab>('All');
   const [query, setQuery] = useState('');
 
   const syncCopy = formatWorkspaceSyncCopy(firestoreStatus, isDemoMode);
+  const metrics = useMemo(() => computeDashboardCaseMetrics(cases), [cases]);
 
-  const metrics = useMemo(() => {
-    const active = cases.filter((c) => c.status !== 'Resolved');
-    const resolved = cases.filter((c) => c.status === 'Resolved');
-    return {
-      activeCount: active.length,
-      disputedTotal: active.reduce((s, c) => s + c.disputedAmount, 0),
-      recoveredTotal: resolved.reduce((s, c) => s + c.disputedAmount, 0),
-      actionNeededCount: cases.filter((c) => c.status === 'Action Needed').length,
-    };
-  }, [cases]);
+  const activeVisibleCases = useMemo(() => cases.filter((c) => !isCaseArchived(c)), [cases]);
 
   const filteredCases = useMemo(() => {
-    return cases.filter((c) => {
+    return activeVisibleCases.filter((c) => {
       const matchesFilter =
         filter === 'All'
           ? true
@@ -69,7 +68,7 @@ export const MyCasesPage: React.FC = () => {
 
       return matchesFilter && matchesQuery;
     });
-  }, [cases, filter, query]);
+  }, [activeVisibleCases, filter, query]);
 
   return (
     <div className="space-y-8">
@@ -77,18 +76,23 @@ export const MyCasesPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-[#827992] dark:text-[#B4ABC7]">
-            {isDemoMode ? 'Demo Mode · Sample case portfolio' : 'Your Grievance Workspace'}
+            {isDemoMode ? t.nav.demoMode : t.cases.subtitle}
           </p>
           <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[#171226] dark:text-white">
-            My Cases
+            {t.cases.title}
           </h1>
         </div>
 
-        <Link to="/app" className="shrink-0">
-          <Button variant="primary" size="md" className="w-full sm:w-auto">
-            <Plus className="w-4 h-4" />
-            <span>New Grievance</span>
-          </Button>
+        <Link
+          to="/app/intake"
+          state={{ freshStart: true }}
+          className={cn(
+            buttonVariants({ variant: 'primary', size: 'md' }),
+            'shrink-0 w-full sm:w-auto'
+          )}
+        >
+          <Plus className="w-4 h-4" />
+          <span>{t.cases.newGrievance}</span>
         </Link>
       </div>
 
@@ -108,37 +112,37 @@ export const MyCasesPage: React.FC = () => {
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-stretch">
         <div className="h-full rounded-2xl bg-white dark:bg-[#201936] border border-[#201C36]/8 dark:border-[#C5B5FF]/14 p-5 flex flex-col justify-between">
           <p className="text-xs font-medium text-[#827992] dark:text-[#B4ABC7]">
-            Active disputed amount
+            {t.cases.disputedTotalLabel}
           </p>
           <p className="mt-2 text-2xl sm:text-3xl font-bold text-[#171226] dark:text-white tabular-nums">
-            {formatINR(metrics.disputedTotal)}
+            {formatINRFromPaise(metrics.disputedTotalPaise)}
           </p>
           <p className="mt-1 text-xs text-[#827992] dark:text-[#9D93B3] tabular-nums">
-            Across {metrics.activeCount} open {metrics.activeCount === 1 ? 'case' : 'cases'}
+            {t.cases.activeCasesLabel}: {metrics.activeCount}
           </p>
         </div>
 
         <div className="h-full rounded-2xl bg-white dark:bg-[#201936] border border-[#201C36]/8 dark:border-[#C5B5FF]/14 p-5 flex flex-col justify-between">
           <p className="text-xs font-medium text-[#827992] dark:text-[#B4ABC7]">
-            Awaiting your review
+            {t.cases.tabs.actionNeeded}
           </p>
           <p className="mt-2 text-2xl sm:text-3xl font-bold text-[#6850C5] dark:text-[#C5B5FF] tabular-nums">
             {metrics.actionNeededCount}
           </p>
           <p className="mt-1 text-xs text-[#827992] dark:text-[#9D93B3]">
-            Follow-up actions ready
+            {t.cases.inProgressLabel}
           </p>
         </div>
 
         <div className="h-full rounded-2xl bg-white dark:bg-[#201936] border border-[#201C36]/8 dark:border-[#C5B5FF]/14 p-5 flex flex-col justify-between">
           <p className="text-xs font-medium text-[#827992] dark:text-[#B4ABC7]">
-            {isDemoMode ? 'Resolved in demo' : 'Marked resolved'}
+            {t.cases.resolvedLabel}
           </p>
           <p className="mt-2 text-2xl sm:text-3xl font-bold text-[#27866A] dark:text-[#5AD0AB] tabular-nums">
-            {formatINR(metrics.recoveredTotal)}
+            {formatINRFromPaise(metrics.recoveredTotalPaise)}
           </p>
           <p className="mt-1 text-xs text-[#827992] dark:text-[#9D93B3]">
-            {isDemoMode ? 'Sample demo settlement' : 'Confirmed by you'}
+            {isDemoMode ? t.nav.demoMode : t.cases.tabs.resolved}
           </p>
         </div>
       </section>
@@ -150,31 +154,39 @@ export const MyCasesPage: React.FC = () => {
           aria-label="Filter cases by status"
           className="inline-flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#201936] border border-[#201C36]/8 dark:border-[#C5B5FF]/14 overflow-x-auto max-w-full"
         >
-          {(['All', 'Action Needed', 'In Progress', 'Resolved'] as FilterTab[]).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              role="tab"
-              aria-selected={filter === tab}
-              onClick={() => setFilter(tab)}
-              className={cn(
-                'min-h-[38px] px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer',
-                filter === tab
-                  ? 'bg-[#ECE7FF] text-[#4B369E] dark:bg-[#6850C5]/30 dark:text-[#C5B5FF]'
-                  : 'text-[#827992] dark:text-[#B4ABC7] hover:text-[#201C36] dark:hover:text-white'
-              )}
-            >
-              {tab}
-            </button>
-          ))}
+          {(['All', 'Action Needed', 'In Progress', 'Resolved'] as FilterTab[]).map((tab) => {
+            const tabLabelMap: Record<FilterTab, string> = {
+              All: t.cases.tabs.all,
+              'Action Needed': t.cases.tabs.actionNeeded,
+              'In Progress': t.cases.tabs.inProgress,
+              Resolved: t.cases.tabs.resolved,
+            };
+            return (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={filter === tab}
+                onClick={() => setFilter(tab)}
+                className={cn(
+                  'min-h-[38px] px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer',
+                  filter === tab
+                    ? 'bg-[#ECE7FF] text-[#4B369E] dark:bg-[#6850C5]/30 dark:text-[#C5B5FF]'
+                    : 'text-[#827992] dark:text-[#B4ABC7] hover:text-[#201C36] dark:hover:text-white'
+                )}
+              >
+                {tabLabelMap[tab]}
+              </button>
+            );
+          })}
         </div>
 
         <div className="relative w-full md:w-72">
           <Search className="w-4 h-4 text-[#827992] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <Input
             type="search"
-            aria-label="Search cases"
-            placeholder="Search merchant or case ID..."
+            aria-label={t.cases.searchPlaceholder}
+            placeholder={t.cases.searchPlaceholder}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="pl-10"
@@ -186,20 +198,22 @@ export const MyCasesPage: React.FC = () => {
       {!isDemoMode && firestoreLoading ? (
         <StateCard
           variant="loading"
-          title="Loading your cases"
-          description="Fetching your latest case records..."
+          title={t.cases.loadingTitle}
+          description={t.cases.loadingDescription}
         />
       ) : filteredCases.length === 0 ? (
         <StateCard
           variant="empty"
-          title={cases.length === 0 ? 'No cases recorded yet' : 'No matching cases found'}
+          title={
+            activeVisibleCases.length === 0 ? t.cases.emptyTitle : t.cases.noMatchesTitle
+          }
           description={
-            cases.length === 0
-              ? 'Start a new grievance from Home or Evidence Upload to track your first case.'
-              : 'Try clearing your search or switching back to All cases.'
+            activeVisibleCases.length === 0
+              ? t.cases.emptyDescription
+              : t.cases.noMatchesDescription
           }
           actionNode={
-            cases.length > 0 ? (
+            activeVisibleCases.length > 0 ? (
               <Button
                 type="button"
                 variant="secondary"
@@ -209,14 +223,16 @@ export const MyCasesPage: React.FC = () => {
                   setQuery('');
                 }}
               >
-                Reset filters
+                {t.cases.resetFilters}
               </Button>
             ) : (
-              <Link to="/app">
-                <Button variant="primary" size="sm">
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Start a Grievance</span>
-                </Button>
+              <Link
+                to="/app/intake"
+                state={{ freshStart: true }}
+                className={buttonVariants({ variant: 'primary', size: 'sm' })}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{t.cases.newGrievance}</span>
               </Link>
             )
           }
@@ -260,7 +276,7 @@ export const MyCasesPage: React.FC = () => {
                     </p>
 
                     <p className="text-xs text-[#827992] dark:text-[#9D93B3] pt-0.5">
-                      {item.nextDeadline} · Updated {item.updatedAt}
+                      {item.nextDeadline} · {item.updatedAt}
                     </p>
                   </div>
 
@@ -271,7 +287,7 @@ export const MyCasesPage: React.FC = () => {
                         : formatINR(item.disputedAmount)}
                     </span>
                     <span className="inline-flex items-center gap-1 text-xs font-medium text-[#6850C5] dark:text-[#C5B5FF]">
-                      <span>Open timeline</span>
+                      <span>{at.openTimeline}</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </span>
                   </div>

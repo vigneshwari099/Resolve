@@ -1,4 +1,6 @@
 rules_version = '2';
+// Resolve — Phase 3A.3 duplicate lock + verified archive correction (2026-12-25)
+// Keep this file and the rules published in Firebase Console identical.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -86,6 +88,16 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(userId)/cases/$(caseId)/evidence/$(evidenceId);
     }
 
+    // The reserved audit record must be created in the same transaction as archival.
+    function archiveTimelineDocPath(userId, caseId) {
+      return /databases/$(database)/documents/users/$(userId)/cases/$(caseId)/timeline/archived_duplicate_v1;
+    }
+
+    function hasNewArchiveTimelineAfter(userId, caseId) {
+      return !exists(archiveTimelineDocPath(userId, caseId))
+        && existsAfter(archiveTimelineDocPath(userId, caseId));
+    }
+
     function parentCaseExistsAndOwned(userId, caseId) {
       return exists(caseDocPath(userId, caseId))
         && get(caseDocPath(userId, caseId)).data.ownerId == request.auth.uid;
@@ -93,7 +105,115 @@ service cloud.firestore {
 
     function parentCaseIsOpen(userId, caseId) {
       return parentCaseExistsAndOwned(userId, caseId)
-        && get(caseDocPath(userId, caseId)).data.status != 'Resolved';
+        && !(get(caseDocPath(userId, caseId)).data.status in ['Resolved', 'Archived']);
+    }
+
+    function parentCaseExistsAndOwnedAfter(userId, caseId) {
+      return existsAfter(caseDocPath(userId, caseId))
+        && getAfter(caseDocPath(userId, caseId)).data.ownerId == request.auth.uid;
+    }
+
+    function parentCaseIsOpenAfter(userId, caseId) {
+      return parentCaseExistsAndOwnedAfter(userId, caseId)
+        && !(getAfter(caseDocPath(userId, caseId)).data.status in ['Resolved', 'Archived']);
+    }
+
+    // Narrowly scoped helper for user-approved non-destructive duplicate archival:
+    // matches ONLY non-archived, unapproved intake-only draft cases (zero complaints, zero approvals).
+    function isUnapprovedDraftCaseData(data) {
+      return data.ownerId == request.auth.uid
+        && data.status == 'Action Needed'
+        && data.lifecycleStage == 'draft_prepared'
+        && data.latestComplaintVersion == 0
+        && data.latestApprovedVersion == 0
+        && !('latestApprovalId' in data)
+        && data.resolutionSource == 'none'
+        && !('archivedAt' in data)
+        && !('archiveReason' in data)
+        && !('duplicateOfCaseId' in data);
+    }
+
+    // Pure data check paired with isValidRetainedDuplicateTarget so get() and getAfter() are each
+    // evaluated at most ONCE (and strictly AFTER exists()/existsAfter() short-circuit checks).
+    function isValidRetainedDuplicateTargetData(beforeData, afterData) {
+      return beforeData.ownerId == request.auth.uid
+        && afterData.ownerId == request.auth.uid
+        && beforeData.status != 'Archived'
+        && afterData.status != 'Archived'
+        && (!('lifecycleStage' in beforeData) || beforeData.lifecycleStage != 'archived_duplicate')
+        && (!('lifecycleStage' in afterData) || afterData.lifecycleStage != 'archived_duplicate')
+        && !('duplicateOfCaseId' in beforeData)
+        && !('duplicateOfCaseId' in afterData);
+    }
+
+    // Validates that duplicateOfCaseId points to an existing, non-archived retained case owned by
+    // the exact same user, blocking self-references, cross-user references, and sequential or
+    // same-batch archive cycles. Evaluates at most 4 access calls (down from 10) to stay
+    // strictly within Firestore's 10-per-write and 20-per-transaction evaluation limits.
+    function isValidRetainedDuplicateTarget(userId, caseId, targetCaseId) {
+      return isValidId(targetCaseId)
+        && targetCaseId != caseId
+        && exists(caseDocPath(userId, targetCaseId))
+        && existsAfter(caseDocPath(userId, targetCaseId))
+        && isValidRetainedDuplicateTargetData(
+          get(caseDocPath(userId, targetCaseId)).data,
+          getAfter(caseDocPath(userId, targetCaseId)).data
+        );
+    }
+
+    // Pure data check paired with isArchiveAuditTimelineTransition so get() and getAfter() are
+    // each evaluated at most ONCE (and strictly AFTER exists()/existsAfter() short-circuit checks).
+    // Note: cases/{caseId} Action H already enforces incoming().archivedAt == request.time directly
+    // on request.resource.data; verifying beforeData is an unapproved draft (!('archivedAt' in beforeData))
+    // and afterData carries a valid archivedAt timestamp avoids cross-document getAfter() serverTimestamp
+    // transform equality failures without weakening atomicity or timestamp enforcement.
+    function isArchiveAuditTimelineTransitionData(beforeData, afterData) {
+      return beforeData.ownerId == request.auth.uid
+        && !(beforeData.status in ['Resolved', 'Archived'])
+        && isUnapprovedDraftCaseData(beforeData)
+        && afterData.ownerId == request.auth.uid
+        && afterData.status == 'Archived'
+        && afterData.lifecycleStage == 'archived_duplicate'
+        && 'archivedAt' in afterData
+        && afterData.archivedAt is timestamp
+        && afterData.archiveReason == 'duplicate_draft';
+    }
+
+    // Validates the atomic case-archival transition for timeline/archived_duplicate_v1 using at
+    // most 4 access calls (down from 10) so the 2-write archive transaction stays strictly within
+    // Firestore's 10-per-write and 20-per-transaction evaluation limits.
+    function isArchiveAuditTimelineTransition(userId, caseId) {
+      return exists(caseDocPath(userId, caseId))
+        && existsAfter(caseDocPath(userId, caseId))
+        && isArchiveAuditTimelineTransitionData(
+          get(caseDocPath(userId, caseId)).data,
+          getAfter(caseDocPath(userId, caseId)).data
+        );
+    }
+
+    // All original archival invariants remain enforced. The allowed-key diff
+    // preserves immutable ownerId, referenceCode, currency and createdAt.
+    // Passing the before/after maps once avoids repeated request/resource loads.
+    function isValidDuplicateArchiveUpdate(userId, caseId, beforeData, afterData) {
+      return isUnapprovedDraftCaseData(beforeData)
+        && afterData.status == 'Archived'
+        && afterData.lifecycleStage == 'archived_duplicate'
+        && afterData.archivedAt == request.time
+        && afterData.updatedAt == request.time
+        && afterData.archiveReason == 'duplicate_draft'
+        && afterData.diff(beforeData).affectedKeys().hasOnly([
+          'status',
+          'lifecycleStage',
+          'archivedAt',
+          'archiveReason',
+          'duplicateOfCaseId',
+          'deadlineNote',
+          'updatedAt'
+        ])
+        && isValidGrievanceCase(afterData, userId)
+        && isAccountActive(userId)
+        && isValidRetainedDuplicateTarget(userId, caseId, afterData.duplicateOfCaseId)
+        && hasNewArchiveTimelineAfter(userId, caseId);
     }
 
     // =========================================================================
@@ -203,7 +323,7 @@ service cloud.firestore {
           (data.accountStatus == 'active' && !('deletionRequestedAt' in data))
           || (data.accountStatus == 'pending_deletion' && 'deletionRequestedAt' in data && data.deletionRequestedAt is timestamp)
         )
-        && data.language in ['en', 'ta', 'hi']
+        && data.language in ['en', 'ta', 'hi', 'te', 'kn', 'ml', 'bn', 'mr', 'gu', 'pa', 'od']
         && data.appearance in ['light', 'dark', 'system']
         && isValidAccessibilityMap(data.accessibility)
         && isValidPrivacyMap(data.privacy)
@@ -227,7 +347,8 @@ service cloud.firestore {
         || (
           stage in ['user_confirmed_resolution', 'independently_verified_resolution']
           && status == 'Resolved'
-        );
+        )
+        || (stage == 'archived_duplicate' && status == 'Archived');
     }
 
     function isValidGrievanceCase(data, userId) {
@@ -271,6 +392,9 @@ service cloud.firestore {
           'resolutionSource',
           'resolvedAt',
           'resolutionNote',
+          'archivedAt',
+          'archiveReason',
+          'duplicateOfCaseId',
           'createdAt',
           'updatedAt'
         ])
@@ -291,7 +415,7 @@ service cloud.firestore {
         && data.disputedAmountPaise >= 0
         && data.disputedAmountPaise <= 1000000000
         && data.currency == 'INR'
-        && data.status in ['Action Needed', 'In Progress', 'Escalated', 'Resolved']
+        && data.status in ['Action Needed', 'In Progress', 'Escalated', 'Resolved', 'Archived']
         && data.lifecycleStage in [
           'draft_prepared',
           'user_approved',
@@ -301,7 +425,8 @@ service cloud.firestore {
           'response_received_user_reported',
           'response_received_independently_verified',
           'user_confirmed_resolution',
-          'independently_verified_resolution'
+          'independently_verified_resolution',
+          'archived_duplicate'
         ]
         && isValidCaseStatusLifecyclePair(data.status, data.lifecycleStage)
         && isBoundedString(data.authority, 1, 240)
@@ -333,6 +458,31 @@ service cloud.firestore {
             && 'resolvedAt' in data
             && data.resolvedAt is timestamp
             && (!('resolutionNote' in data) || isBoundedString(data.resolutionNote, 0, 1000))
+          )
+        )
+        && (
+          (
+            data.status != 'Archived'
+            && data.lifecycleStage != 'archived_duplicate'
+            && !('archivedAt' in data)
+            && !('archiveReason' in data)
+            && !('duplicateOfCaseId' in data)
+          )
+          || (
+            data.status == 'Archived'
+            && data.lifecycleStage == 'archived_duplicate'
+            && data.latestComplaintVersion == 0
+            && data.latestApprovedVersion == 0
+            && !('latestApprovalId' in data)
+            && data.resolutionSource == 'none'
+            && !('resolvedAt' in data)
+            && !('resolutionNote' in data)
+            && 'archivedAt' in data
+            && data.archivedAt is timestamp
+            && 'archiveReason' in data
+            && data.archiveReason in ['duplicate_draft']
+            && 'duplicateOfCaseId' in data
+            && isValidId(data.duplicateOfCaseId)
           )
         )
         && data.createdAt is timestamp
@@ -570,6 +720,59 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidDuplicateLockId(lockId) {
+      return lockId is string
+        && lockId.matches('^txref_[a-f0-9]{40}$');
+    }
+
+    function isValidDuplicateLock(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'caseId',
+          'referenceCode',
+          'fingerprintKind',
+          'category',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'caseId',
+          'referenceCode',
+          'fingerprintKind',
+          'category',
+          'createdAt'
+        ])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.caseId)
+        && isBoundedString(data.referenceCode, 6, 32)
+        && data.referenceCode.matches('^RS-[0-9]{4}-[0-9]{4,8}$')
+        && data.fingerprintKind == 'tx_reference_v1'
+        && data.category in [
+          'Delayed Refund',
+          'Failed Payment',
+          'Incorrect Billing',
+          'Consumer Dispute'
+        ]
+        && data.createdAt == request.time;
+    }
+
+    // Locks are created with a NEW case, not attached to existing historical cases.
+    function duplicateLockMatchesNewCase(data, afterData) {
+      return afterData.ownerId == request.auth.uid
+        && afterData.referenceCode == data.referenceCode
+        && afterData.category == data.category
+        && afterData.status == 'Action Needed'
+        && afterData.lifecycleStage == 'draft_prepared'
+        && afterData.createdAt == request.time;
+    }
+
+    function isValidDuplicateLockCaseAfter(data, userId) {
+      return !exists(caseDocPath(userId, data.caseId))
+        && existsAfter(caseDocPath(userId, data.caseId))
+        && duplicateLockMatchesNewCase(data, getAfter(caseDocPath(userId, data.caseId)).data);
+    }
+
     // =========================================================================
     // 1. USERS COLLECTION — /users/{userId}
     // =========================================================================
@@ -671,7 +874,7 @@ service cloud.firestore {
         allow get: if isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidId(caseId)
-          && existing().ownerId == request.auth.uid;
+          && (resource == null || existing().ownerId == request.auth.uid);
 
         allow list: if isVerifiedOwner(userId)
           && resource.data.ownerId == request.auth.uid;
@@ -694,12 +897,21 @@ service cloud.firestore {
           && getAfter(userDocPath(userId)).data.activeCaseCount == get(userDocPath(userId)).data.activeCaseCount + 1
           && getAfter(userDocPath(userId)).data.lastCaseMutationId == caseId;
 
-        allow update: if isVerifiedOwner(userId)
+        // Action H — dedicated bounded-evaluation branch for atomic duplicate archival.
+        // Do not evaluate the seven unrelated lifecycle actions on an archival request.
+        allow update: if incoming().status == 'Archived'
+          && isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(caseId)
+          && isValidDuplicateArchiveUpdate(userId, caseId, existing(), incoming());
+
+        allow update: if incoming().status != 'Archived'
+          && isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidId(caseId)
           && isValidGrievanceCase(incoming(), userId)
           && existing().ownerId == request.auth.uid
-          && existing().status != 'Resolved'
+          && !(existing().status in ['Resolved', 'Archived'])
           && incoming().ownerId == existing().ownerId
           && incoming().referenceCode == existing().referenceCode
           && incoming().currency == existing().currency
@@ -852,7 +1064,7 @@ service cloud.firestore {
             )
           );
 
-        // Deletion blocked on active accounts; permitted during pending_deletion atomically with activeCaseCount - 1
+        // Deletion permitted ONLY during irreversible personal data erasure, atomically paired with activeCaseCount - 1
         allow delete: if isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidId(caseId)
@@ -1008,7 +1220,8 @@ service cloud.firestore {
             && incoming().referencedInApprovedComplaint == false
             && incoming().createdAt == request.time
             && isAccountActive(userId)
-            && parentCaseIsOpen(userId, caseId);
+            && parentCaseIsOpen(userId, caseId)
+            && parentCaseIsOpenAfter(userId, caseId);
 
           // One-way client lock ONLY: marks evidence as referenced in an approved complaint atomically with ApprovalRecord
           allow update: if isVerifiedOwner(userId)
@@ -1028,7 +1241,8 @@ service cloud.firestore {
               'lockedByApprovalId'
             ])
             && isAccountActive(userId)
-            && parentCaseIsOpen(userId, caseId);
+            && parentCaseIsOpen(userId, caseId)
+            && parentCaseIsOpenAfter(userId, caseId);
 
           // Active-account deletion strictly blocked once referenced by an approved complaint or processed
           allow delete: if isVerifiedOwner(userId)
@@ -1043,6 +1257,7 @@ service cloud.firestore {
                 && existing().extractionSource == 'none'
                 && existing().referencedInApprovedComplaint == false
                 && parentCaseIsOpen(userId, caseId)
+                && parentCaseIsOpenAfter(userId, caseId)
               )
               || isAccountPendingDeletion(userId)
             );
@@ -1067,10 +1282,27 @@ service cloud.firestore {
             && isValidId(entryId)
             && isValidTimelineCreate(incoming(), userId, caseId)
             && isAccountActive(userId)
-            && parentCaseIsOpen(userId, caseId);
+            && (
+              // Only the archive-specific event is allowed in an archival transaction.
+              // Its ID is reserved and cannot be created before the actual transition.
+              (
+                entryId == 'archived_duplicate_v1'
+                && isArchiveAuditTimelineTransition(userId, caseId)
+                && incoming().actor == 'user'
+              )
+              ||
+              // Preserve normal intake, open-case and resolution timeline writes.
+              (
+                entryId != 'archived_duplicate_v1'
+                && parentCaseExistsAndOwnedAfter(userId, caseId)
+                && getAfter(caseDocPath(userId, caseId)).data.status != 'Archived'
+                && (parentCaseIsOpen(userId, caseId) || parentCaseIsOpenAfter(userId, caseId))
+              )
+            );
 
           allow update: if false;
 
+          // Deletion permitted ONLY during irreversible personal data erasure; timeline history is preserved on active accounts
           allow delete: if isVerifiedOwner(userId)
             && isValidId(userId)
             && isValidId(caseId)
@@ -1114,6 +1346,37 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(notificationId)
           && existing().ownerId == request.auth.uid;
+      }
+
+      // =======================================================================
+      // 8. DUPLICATE LOCKS — /users/{userId}/duplicateLocks/{lockId}
+      // =======================================================================
+      match /duplicateLocks/{lockId} {
+        // Null-safe get allows atomic transaction pre-check on nonexistent deterministic lock IDs
+        allow get: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDuplicateLockId(lockId)
+          && (resource == null || existing().ownerId == request.auth.uid);
+
+        allow list: if isVerifiedOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        // Immutable once claimed: enforces transaction-safe uniqueness for reliable transaction references
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDuplicateLockId(lockId)
+          && isValidDuplicateLock(incoming(), userId)
+          && isAccountActive(userId)
+          && isValidDuplicateLockCaseAfter(incoming(), userId);
+
+        allow update: if false;
+
+        // Active-account deletion blocked; deletion permitted ONLY during irreversible personal data erasure
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDuplicateLockId(lockId)
+          && existing().ownerId == request.auth.uid
+          && isAccountPendingDeletion(userId);
       }
     }
   }
